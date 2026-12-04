@@ -15,7 +15,44 @@ permissions:
   contents: write
 
 jobs:
+  create-release:
+    runs-on: ubuntu-latest
+    outputs:
+      release_id: ${{ steps.release.outputs.release_id }}
+      tag_name: ${{ steps.release.outputs.tag_name }}
+    steps:
+      - name: Create or fetch GitHub Release
+        id: release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag_name || github.ref_name }}
+        run: |
+          cat << 'EOF' > release_notes.md
+          ## Velune Desktop
+
+          Unofficial community desktop YouTube Music client built with Rust + Tauri v2 + React (GPL-3.0).
+
+          ### Downloads
+          - **Windows (x64)**: NSIS `.exe` installer, `.msi` installer, or standalone `velune-desktop-windows-x64-portable.exe` (+ `.sha256.txt`)
+          - **macOS**: `.dmg` (Apple Silicon `aarch64` and Intel `x86_64`)
+          - **Linux (x64)**: `.AppImage` (with bundled GStreamer codecs) or `.deb`
+
+          > **Windows SmartScreen note:** Community builds are currently unsigned. On first run, Windows SmartScreen may show *"Windows protected your PC"* — verify the SHA-256 checksum, then click **More info → Run anyway**.
+          EOF
+
+          if ! gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release create "$TAG" \
+              --repo "${{ github.repository }}" \
+              --title "Velune Desktop $TAG" \
+              --notes-file release_notes.md
+          fi
+
+          RELEASE_ID=$(gh api "repos/${{ github.repository }}/releases/tags/$TAG" --jq .id)
+          echo "release_id=$RELEASE_ID" >> "$GITHUB_OUTPUT"
+          echo "tag_name=$TAG" >> "$GITHUB_OUTPUT"
+
   publish-tauri:
+    needs: create-release
     strategy:
       fail-fast: false
       matrix:
@@ -84,27 +121,13 @@ jobs:
         working-directory: src-tauri
         run: cargo test --lib
 
-      - name: Build Tauri installers & upload to Draft Release
-        id: tauri_build
+      - name: Build Tauri installers & upload to Release
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          APPIMAGE_EXTRACT_AND_RUN: '1'
         with:
-          tagName: "${{ github.event_name == 'workflow_dispatch' && inputs.tag_name || github.ref_name }}"
-          releaseName: "Velune Desktop ${{ github.event_name == 'workflow_dispatch' && inputs.tag_name || github.ref_name }}"
-          releaseBody: |
-            ## Velune Desktop
-
-            Unofficial community desktop YouTube Music client (GPL-3.0).
-
-            ### Downloads
-            - **Windows (x64)**: NSIS `.exe` installer, `.msi` installer, or standalone `velune-desktop-windows-x64-portable.exe`
-            - **macOS**: `.dmg` (Apple Silicon `aarch64` and Intel `x86_64`)
-            - **Linux (x64)**: `.AppImage` (with bundled GStreamer codecs) or `.deb`
-
-            > **Windows SmartScreen note:** Release binaries are currently unsigned open-source builds. On first run, Windows SmartScreen may show *"Windows protected your PC"* — click **More info → Run anyway** after verifying the SHA-256 checksum.
-          releaseDraft: true
-          prerelease: false
+          releaseId: ${{ needs.create-release.outputs.release_id }}
           args: ${{ matrix.args }}
 
       - name: Attach standalone Windows portable executable & SHA-256 checksum
@@ -112,11 +135,11 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag_name || github.ref_name }}
+          RELEASE_TAG: ${{ needs.create-release.outputs.tag_name }}
         run: |
           $src = "src-tauri/target/release/velune-desktop.exe"
           $portable = "velune-desktop-windows-x64-portable.exe"
           Copy-Item $src $portable
           $hash = (Get-FileHash $portable -Algorithm SHA256).Hash
           "$hash  $portable" | Out-File -Encoding ascii "velune-desktop-windows-x64-portable.sha256.txt"
-          gh release upload "$env:RELEASE_TAG" $portable "velune-desktop-windows-x64-portable.sha256.txt" --clobber
+          gh release upload "$env:RELEASE_TAG" $portable "velune-desktop-windows-x64-portable.sha256.txt" --repo "${{ github.repository }}" --clobber
