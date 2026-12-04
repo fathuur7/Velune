@@ -92,7 +92,7 @@ jobs:
         with:
           workspaces: src-tauri -> target
 
-      - name: Install Linux Tauri & GStreamer dependencies
+      - name: Install Linux Tauri dependencies
         if: matrix.platform == 'ubuntu-22.04'
         run: |
           sudo apt-get update
@@ -107,12 +107,7 @@ jobs:
             libayatana-appindicator3-dev \
             librsvg2-dev \
             patchelf \
-            libasound2-dev \
-            libgstreamer1.0-dev \
-            libgstreamer-plugins-base1.0-dev \
-            gstreamer1.0-plugins-good \
-            gstreamer1.0-plugins-bad \
-            gstreamer1.0-libav
+            libasound2-dev
 
       - name: Install frontend dependencies
         run: npm ci
