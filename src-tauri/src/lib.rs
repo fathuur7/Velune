@@ -1,0 +1,1037 @@
+mod cache_server;
+mod db;
+mod http_client;
+mod innertube;
+mod lyrics;
+mod models;
+mod stream_resolver;
+
+use crate::cache_server::{
+    download_and_pin_track, generate_session_token, prepare_track_stream, prepare_track_video,
+    start_media_server, MediaServerState,
+};
+use crate::db::Database;
+use crate::http_client::build_http_client;
+use crate::innertube::InnerTubeClient;
+use crate::lyrics::LyricsService;
+use crate::models::{
+    AlbumDetail, AppSettings, ArtistDetail, BackendBootstrap, CacheSummary, CachedTrackInfo,
+    HistoryEntry, HomePageData, ListeningStats, LocalPlaylist, LocalPlaylistDetail, LyricsData,
+    PersistedQueue, PlaylistContinuationData, PlaylistDetail, ResolvedStreamInfo,
+    ResolvedVideoInfo, SearchPageData, SearchSuggestionsData, Track, UpNextData,
+};
+use crate::stream_resolver::StreamResolver;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use tauri::menu::{MenuBuilder, MenuItemBuilder};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
+use tokio::sync::Mutex;
+use tracing::{error, info, warn};
+use tracing_appender::non_blocking::WorkerGuard;
+use tracing_appender::rolling::Rotation;
+use tracing_subscriber::EnvFilter;
+
+const TRAY_ID: &str = "velune-tray";
+
+pub struct AppState {
+    pub innertube: InnerTubeClient,
+    pub db: Database,
+    pub lyrics: LyricsService,
+    pub media_state: MediaServerState,
+    pub media_port: u16,
+    pub is_quitting: Arc<AtomicBool>,
+}
+
+fn resolve_data_dir() -> PathBuf {
+    dirs::data_local_dir()
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join("velune-desktop")
+}
+
+/// Initializes a daily rolling file logger in `%LOCALAPPDATA%\velune-desktop\logs\`
+/// (keeping up to 7 days of logs) and installs a panic hook so crashes never disappear silently.
+fn init_logging(data_dir: &Path) -> Option<WorkerGuard> {
+    let log_dir = data_dir.join("logs");
+    let _ = std::fs::create_dir_all(&log_dir);
+
+    let guard = match tracing_appender::rolling::Builder::new()
+        .rotation(Rotation::DAILY)
+        .filename_prefix("velune")
+        .filename_suffix("log")
+        .max_log_files(7)
+        .build(&log_dir)
+    {
+        Ok(appender) => {
+            let (non_blocking, guard) = tracing_appender::non_blocking(appender);
+            let _ = tracing_subscriber::fmt()
+                .with_env_filter(
+                    EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
+                )
+                .with_ansi(false)
+                .with_writer(non_blocking)
+                .try_init();
+            Some(guard)
+        }
+        Err(_) => {
+            let _ = tracing_subscriber::fmt()
+                .with_env_filter(
+                    EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
+                )
+                .try_init();
+            None
+        }
+    };
+
+    std::panic::set_hook(Box::new(|panic_info| {
+        let loc = panic_info
+            .location()
+            .map(|l| format!("{}:{}:{}", l.file(), l.line(), l.column()))
+            .unwrap_or_else(|| "unknown location".to_string());
+        let msg = if let Some(s) = panic_info.payload().downcast_ref::<&str>() {
+            (*s).to_string()
+        } else if let Some(s) = panic_info.payload().downcast_ref::<String>() {
+            s.clone()
+        } else {
+            "non-string panic payload".to_string()
+        };
+        error!("PANIC at {loc}: {msg}");
+    }));
+
+    guard
+}
+
+#[cfg(target_os = "windows")]
+fn show_fatal_error_dialog(title: &str, message: &str) {
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+
+    extern "system" {
+        fn MessageBoxW(
+            hwnd: *mut std::ffi::c_void,
+            text: *const u16,
+            caption: *const u16,
+            utype: u32,
+        ) -> i32;
+    }
+
+    let wide_text: Vec<u16> = OsStr::new(message).encode_wide().chain(Some(0)).collect();
+    let wide_title: Vec<u16> = OsStr::new(title).encode_wide().chain(Some(0)).collect();
+    const MB_ICONERROR: u32 = 0x0000_0010;
+    const MB_OK: u32 = 0x0000_0000;
+    unsafe {
+        MessageBoxW(
+            std::ptr::null_mut(),
+            wide_text.as_ptr(),
+            wide_title.as_ptr(),
+            MB_OK | MB_ICONERROR,
+        );
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn show_fatal_error_dialog(title: &str, message: &str) {
+    eprintln!("{title}: {message}");
+}
+
+#[tauri::command]
+async fn get_bootstrap(state: State<'_, AppState>) -> Result<BackendBootstrap, String> {
+    let settings = state.db.load_settings().map_err(|e| e.to_string())?;
+    let saved_queue = state.db.load_queue_state().map_err(|e| e.to_string())?;
+    let liked_ids = state.db.get_liked_ids().map_err(|e| e.to_string())?;
+    let (cached_ids, pinned_ids) = state.db.get_cached_ids().map_err(|e| e.to_string())?;
+    let yt_dlp_path = state.media_state.resolver.yt_dlp_path_string();
+
+    Ok(BackendBootstrap {
+        server_port: state.media_port,
+        server_token: state.media_state.session_token.clone(),
+        yt_dlp_available: yt_dlp_path.is_some(),
+        yt_dlp_path,
+        settings,
+        saved_queue,
+        liked_ids,
+        cached_ids,
+        pinned_ids,
+    })
+}
+
+#[tauri::command]
+async fn get_home(state: State<'_, AppState>) -> Result<HomePageData, String> {
+    state.innertube.get_home().await.map_err(|e| {
+        warn!("get_home failed: {e}");
+        e.to_string()
+    })
+}
+
+#[tauri::command]
+async fn get_home_continuation(
+    state: State<'_, AppState>,
+    continuation: String,
+) -> Result<HomePageData, String> {
+    state
+        .innertube
+        .get_home_continuation(&continuation)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn get_explore(state: State<'_, AppState>) -> Result<HomePageData, String> {
+    state
+        .innertube
+        .get_explore()
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn get_search_suggestions(
+    state: State<'_, AppState>,
+    query: String,
+) -> Result<SearchSuggestionsData, String> {
+    state
+        .innertube
+        .get_search_suggestions(&query)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn search_music(
+    state: State<'_, AppState>,
+    query: String,
+    filter: String,
+) -> Result<SearchPageData, String> {
+    state
+        .innertube
+        .search(&query, &filter)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn search_music_continuation(
+    state: State<'_, AppState>,
+    query: String,
+    filter: String,
+    continuation: String,
+) -> Result<SearchPageData, String> {
+    state
+        .innertube
+        .search_continuation(&query, &filter, &continuation)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn get_album(state: State<'_, AppState>, browse_id: String) -> Result<AlbumDetail, String> {
+    state
+        .innertube
+        .get_album(&browse_id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn get_playlist(
+    state: State<'_, AppState>,
+    browse_id: String,
+) -> Result<PlaylistDetail, String> {
+    state
+        .innertube
+        .get_playlist(&browse_id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn get_playlist_continuation(
+    state: State<'_, AppState>,
+    continuation: String,
+) -> Result<PlaylistContinuationData, String> {
+    state
+        .innertube
+        .get_playlist_continuation(&continuation)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn get_artist(state: State<'_, AppState>, browse_id: String) -> Result<ArtistDetail, String> {
+    state
+        .innertube
+        .get_artist(&browse_id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn get_up_next(
+    state: State<'_, AppState>,
+    video_id: String,
+    playlist_id: Option<String>,
+) -> Result<UpNextData, String> {
+    state
+        .innertube
+        .get_up_next(&video_id, playlist_id.as_deref())
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn resolve_track_stream(
+    state: State<'_, AppState>,
+    track: Track,
+) -> Result<ResolvedStreamInfo, String> {
+    prepare_track_stream(&state.media_state, state.media_port, &track)
+        .await
+        .map_err(|e| {
+            warn!("resolve_track_stream failed for {}: {e}", track.video_id);
+            e
+        })
+}
+
+#[tauri::command]
+async fn resolve_track_video(
+    state: State<'_, AppState>,
+    track: Track,
+    max_height: Option<u32>,
+) -> Result<ResolvedVideoInfo, String> {
+    let cap = max_height.unwrap_or(720).clamp(360, 1080);
+    prepare_track_video(&state.media_state, state.media_port, &track, cap)
+        .await
+        .map_err(|e| {
+            warn!("resolve_track_video failed for {}: {e}", track.video_id);
+            e
+        })
+}
+
+#[tauri::command]
+async fn download_track_offline(
+    state: State<'_, AppState>,
+    track: Track,
+) -> Result<CachedTrackInfo, String> {
+    let row = download_and_pin_track(&state.media_state, &track).await?;
+    Ok(CachedTrackInfo {
+        track,
+        size_bytes: row.size_bytes,
+        mime_type: row.mime_type,
+        bitrate_kbps: row.bitrate_kbps,
+        loudness_db: row.loudness_db,
+        is_pinned: row.is_pinned,
+        last_accessed: row.last_accessed,
+    })
+}
+
+#[tauri::command]
+async fn remove_cached_track(
+    state: State<'_, AppState>,
+    video_id: String,
+) -> Result<CacheSummary, String> {
+    if let Some(path) = state
+        .db
+        .remove_cached_audio(&video_id)
+        .map_err(|e| e.to_string())?
+    {
+        let _ = tokio::fs::remove_file(&path).await;
+    }
+    let max_mb = state
+        .db
+        .load_settings()
+        .map(|s| s.max_cache_mb)
+        .unwrap_or(1024);
+    state
+        .db
+        .get_cache_summary(max_mb)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn get_cache_summary(state: State<'_, AppState>) -> Result<CacheSummary, String> {
+    let max_mb = state
+        .db
+        .load_settings()
+        .map(|s| s.max_cache_mb)
+        .unwrap_or(1024);
+    state
+        .db
+        .get_cache_summary(max_mb)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn clear_unpinned_cache(state: State<'_, AppState>) -> Result<CacheSummary, String> {
+    let paths = state
+        .db
+        .clear_unpinned_cache()
+        .map_err(|e| e.to_string())?;
+    for p in paths {
+        let _ = tokio::fs::remove_file(&p).await;
+    }
+    let max_mb = state
+        .db
+        .load_settings()
+        .map(|s| s.max_cache_mb)
+        .unwrap_or(1024);
+    state
+        .db
+        .get_cache_summary(max_mb)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn get_lyrics(
+    state: State<'_, AppState>,
+    video_id: String,
+    title: String,
+    artist: String,
+    album: Option<String>,
+    duration_seconds: Option<u32>,
+    preferred_provider: Option<String>,
+    lyrics_browse_id: Option<String>,
+) -> Result<LyricsData, String> {
+    let pref = preferred_provider.unwrap_or_else(|| "auto".to_string());
+    Ok(state
+        .lyrics
+        .get_lyrics(
+            &video_id,
+            &title,
+            &artist,
+            album.as_deref(),
+            duration_seconds,
+            &pref,
+            lyrics_browse_id.as_deref(),
+        )
+        .await)
+}
+
+#[tauri::command]
+async fn toggle_like(state: State<'_, AppState>, track: Track) -> Result<bool, String> {
+    state.db.toggle_like(&track).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn get_liked_tracks(state: State<'_, AppState>) -> Result<Vec<Track>, String> {
+    state.db.get_liked_tracks().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn list_playlists(state: State<'_, AppState>) -> Result<Vec<LocalPlaylist>, String> {
+    state.db.list_playlists().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn create_playlist(state: State<'_, AppState>, name: String) -> Result<LocalPlaylist, String> {
+    state.db.create_playlist(&name).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn rename_playlist(
+    state: State<'_, AppState>,
+    playlist_id: String,
+    name: String,
+) -> Result<(), String> {
+    state
+        .db
+        .rename_playlist(&playlist_id, &name)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn delete_playlist(state: State<'_, AppState>, playlist_id: String) -> Result<(), String> {
+    state
+        .db
+        .delete_playlist(&playlist_id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn get_local_playlist_detail(
+    state: State<'_, AppState>,
+    playlist_id: String,
+) -> Result<Option<LocalPlaylistDetail>, String> {
+    state
+        .db
+        .get_playlist_detail(&playlist_id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn add_track_to_playlist(
+    state: State<'_, AppState>,
+    playlist_id: String,
+    track: Track,
+) -> Result<(), String> {
+    state
+        .db
+        .add_track_to_playlist(&playlist_id, &track)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn remove_track_from_playlist(
+    state: State<'_, AppState>,
+    playlist_id: String,
+    video_id: String,
+) -> Result<(), String> {
+    state
+        .db
+        .remove_track_from_playlist(&playlist_id, &video_id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn record_play(state: State<'_, AppState>, track: Track) -> Result<(), String> {
+    state.db.record_play(&track).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn get_history(state: State<'_, AppState>, limit: Option<u32>) -> Result<Vec<HistoryEntry>, String> {
+    state
+        .db
+        .get_history(limit.unwrap_or(100))
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn clear_history(state: State<'_, AppState>) -> Result<(), String> {
+    state.db.clear_history().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn get_listening_stats(state: State<'_, AppState>) -> Result<ListeningStats, String> {
+    state.db.get_listening_stats().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn save_settings(state: State<'_, AppState>, settings: AppSettings) -> Result<(), String> {
+    state.db.save_settings(&settings).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn save_queue_state(
+    state: State<'_, AppState>,
+    queue: PersistedQueue,
+) -> Result<(), String> {
+    state
+        .db
+        .save_queue_state(&queue)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn set_tray_tooltip(app: AppHandle, tooltip: String) -> Result<(), String> {
+    if let Some(tray) = app.tray_by_id(TRAY_ID) {
+        tray.set_tooltip(Some(tooltip))
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+fn show_main_window(app: &AppHandle) {
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.unminimize();
+        let _ = win.show();
+        let _ = win.set_focus();
+        let _ = app.emit("window-visibility", true);
+    }
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let data_dir = resolve_data_dir();
+    let _log_guard = init_logging(&data_dir);
+    info!("Starting Velune Desktop (data_dir={})", data_dir.display());
+
+    let db_path = data_dir.join("velune.db");
+    let cache_dir = data_dir.join("audio_cache");
+
+    let db = match Database::open(&db_path) {
+        Ok(db) => db,
+        Err(err) => {
+            let msg = format!(
+                "Velune failed to open its local database at:\n{}\n\nError: {err}\n\nCheck logs in {}\\logs",
+                db_path.display(),
+                data_dir.display()
+            );
+            error!("{msg}");
+            show_fatal_error_dialog("Velune — Startup Error", &msg);
+            return;
+        }
+    };
+
+    let http = build_http_client();
+    let innertube = InnerTubeClient::new(http.clone());
+    let resolver = StreamResolver::new(innertube.clone(), http.clone());
+    let lyrics = LyricsService::new(http.clone(), innertube.clone(), db.clone());
+    let session_token = generate_session_token();
+
+    let media_state = MediaServerState {
+        http,
+        db: db.clone(),
+        resolver,
+        cache_dir,
+        session_token,
+        in_flight_downloads: Arc::new(Mutex::new(HashSet::new())),
+    };
+
+    let media_port = match tauri::async_runtime::block_on(start_media_server(media_state.clone())) {
+        Ok(port) => port,
+        Err(err) => {
+            let msg = format!(
+                "Velune could not start its local audio cache server on 127.0.0.1.\n\nError: {err}\n\nCheck firewall/antivirus or logs in {}\\logs",
+                data_dir.display()
+            );
+            error!("{msg}");
+            show_fatal_error_dialog("Velune — Startup Error", &msg);
+            return;
+        }
+    };
+
+    let is_quitting = Arc::new(AtomicBool::new(false));
+    let app_state = AppState {
+        innertube,
+        db,
+        lyrics,
+        media_state,
+        media_port,
+        is_quitting: is_quitting.clone(),
+    };
+
+    let builder = tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            info!("Secondary launch detected — focusing existing Velune window");
+            show_main_window(app);
+        }))
+        .manage(app_state)
+        .setup(|app| {
+            let show_item = MenuItemBuilder::with_id("show", "Open Velune").build(app)?;
+            let play_pause_item =
+                MenuItemBuilder::with_id("play_pause", "Play / Pause").build(app)?;
+            let prev_item = MenuItemBuilder::with_id("prev", "Previous").build(app)?;
+            let next_item = MenuItemBuilder::with_id("next", "Next").build(app)?;
+            let quit_item = MenuItemBuilder::with_id("quit", "Quit Velune").build(app)?;
+
+            let menu = MenuBuilder::new(app)
+                .item(&show_item)
+                .separator()
+                .item(&play_pause_item)
+                .item(&prev_item)
+                .item(&next_item)
+                .separator()
+                .item(&quit_item)
+                .build()?;
+
+            let mut tray_builder = TrayIconBuilder::with_id(TRAY_ID)
+                .menu(&menu)
+                .tooltip("Velune")
+                .show_menu_on_left_click(false)
+                .on_menu_event(|app, event| match event.id().as_ref() {
+                    "show" => show_main_window(app),
+                    "play_pause" => {
+                        let _ = app.emit("tray-media", "toggle");
+                    }
+                    "prev" => {
+                        let _ = app.emit("tray-media", "prev");
+                    }
+                    "next" => {
+                        let _ = app.emit("tray-media", "next");
+                    }
+                    "quit" => {
+                        let state = app.state::<AppState>();
+                        state.is_quitting.store(true, Ordering::SeqCst);
+                        app.exit(0);
+                    }
+                    _ => {}
+                })
+                .on_tray_icon_event(|tray, event| {
+                    if let TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        button_state: MouseButtonState::Up,
+                        ..
+                    } = event
+                    {
+                        show_main_window(tray.app_handle());
+                    }
+                });
+
+            if let Some(icon) = app.default_window_icon().cloned() {
+                tray_builder = tray_builder.icon(icon);
+            }
+
+            tray_builder.build(app)?;
+            Ok(())
+        })
+        .on_window_event(|window, event| match event {
+            WindowEvent::CloseRequested { api, .. } => {
+                let state = window.state::<AppState>();
+                if state.is_quitting.load(Ordering::SeqCst) {
+                    return;
+                }
+                let keep_in_tray = state
+                    .db
+                    .load_settings()
+                    .map(|s| s.minimize_to_tray)
+                    .unwrap_or(true);
+                if keep_in_tray {
+                    api.prevent_close();
+                    let _ = window.hide();
+                    let _ = window.app_handle().emit("window-visibility", false);
+                }
+            }
+            WindowEvent::Resized(size) => {
+                let visible =
+                    size.width > 0 && size.height > 0 && window.is_visible().unwrap_or(true);
+                let _ = window.app_handle().emit("window-visibility", visible);
+            }
+            _ => {}
+        })
+        .invoke_handler(tauri::generate_handler![
+            get_bootstrap,
+            get_home,
+            get_home_continuation,
+            get_explore,
+            get_search_suggestions,
+            search_music,
+            search_music_continuation,
+            get_album,
+            get_playlist,
+            get_playlist_continuation,
+            get_artist,
+            get_up_next,
+            resolve_track_stream,
+            resolve_track_video,
+            download_track_offline,
+            remove_cached_track,
+            get_cache_summary,
+            clear_unpinned_cache,
+            get_lyrics,
+            toggle_like,
+            get_liked_tracks,
+            list_playlists,
+            create_playlist,
+            rename_playlist,
+            delete_playlist,
+            get_local_playlist_detail,
+            add_track_to_playlist,
+            remove_track_from_playlist,
+            record_play,
+            get_history,
+            clear_history,
+            get_listening_stats,
+            save_settings,
+            save_queue_state,
+            set_tray_tooltip,
+        ]);
+
+    if let Err(err) = builder.run(tauri::generate_context!()) {
+        let msg = format!(
+            "Velune encountered a runtime error:\n{err}\n\nCheck logs in {}\\logs",
+            data_dir.display()
+        );
+        error!("{msg}");
+        show_fatal_error_dialog("Velune — Runtime Error", &msg);
+    }
+}
+
+#[cfg(test)]
+mod live_tests {
+    use super::*;
+
+    #[tokio::test]
+    #[ignore]
+    async fn live_smoke_innertube_stream_and_lyrics() {
+        let http = build_http_client();
+        let innertube = InnerTubeClient::new(http.clone());
+
+        let home = innertube.get_home().await.expect("get_home failed");
+        println!(
+            "HOME sections: {} | continuation={:?}",
+            home.sections.len(),
+            home.continuation.is_some()
+        );
+        assert!(!home.sections.is_empty(), "expected non-empty home sections");
+
+        let search = innertube
+            .search("Nujabes Feather", "songs")
+            .await
+            .expect("search failed");
+        println!(
+            "SEARCH sections: {} | continuation={:?}",
+            search.sections.len(),
+            search.continuation.is_some()
+        );
+        if let Some(ref cont) = search.continuation {
+            let page2 = innertube
+                .search_continuation("Nujabes Feather", "songs", cont)
+                .await
+                .expect("search_continuation failed");
+            println!("SEARCH PAGE 2 sections: {}", page2.sections.len());
+        }
+
+        let first_track = search
+            .sections
+            .iter()
+            .flat_map(|s| s.items.iter())
+            .find_map(|item| match item {
+                crate::models::BrowseItem::Song { track } => Some(track.clone()),
+                _ => None,
+            })
+            .expect("expected at least one song from search");
+        println!(
+            "SEARCH hit: {} - {} ({})",
+            first_track.video_id,
+            first_track.title,
+            first_track.artist_display()
+        );
+
+        let resolver = StreamResolver::new(innertube.clone(), http.clone());
+        let stream = resolver
+            .resolve_upstream(&first_track.video_id, false)
+            .await
+            .expect("stream resolution failed");
+        println!(
+            "STREAM resolved via {} | mime={} | kbps={:?} | loudness_db={:?}",
+            stream.source, stream.mime_type, stream.bitrate_kbps, stream.loudness_db
+        );
+
+        // Test direct MV resolution (IVE - I AM Official MV)
+        let mv_track = Track {
+            video_id: "6ZUIwj3FgUY".to_string(),
+            title: "I AM".to_string(),
+            artists: vec![crate::models::ArtistRef {
+                name: "IVE".to_string(),
+                browse_id: None,
+            }],
+            album: None,
+            duration_seconds: Some(184),
+            thumbnail: String::new(),
+            is_explicit: false,
+        };
+        let (mv_vid, mv_cp) = resolver
+            .resolve_video_for_track(&mv_track, 720)
+            .await
+            .expect("direct MV video resolution failed");
+        println!(
+            "VIDEO(MV) resolved via {} | id={} | counterpart={} | {}x{} | mime={}",
+            mv_vid.source,
+            mv_vid.video_id,
+            mv_cp,
+            mv_vid.width.unwrap_or(0),
+            mv_vid.height.unwrap_or(0),
+            mv_vid.mime_type
+        );
+        assert!(!mv_cp, "Direct MV should not be marked as counterpart");
+
+        // Test Art Track -> Official MV counterpart lookup (IVE - I AM Topic Art Track)
+        let atv_track = Track {
+            video_id: "a0LmdjshiAQ".to_string(),
+            title: "I AM".to_string(),
+            artists: vec![crate::models::ArtistRef {
+                name: "IVE".to_string(),
+                browse_id: None,
+            }],
+            album: None,
+            duration_seconds: Some(184),
+            thumbnail: String::new(),
+            is_explicit: false,
+        };
+        let (vid, is_cp) = resolver
+            .resolve_video_for_track(&atv_track, 720)
+            .await
+            .expect("art-track counterpart video resolution failed");
+        println!(
+            "VIDEO(ATV->MV) resolved via {} | id={} | counterpart={} | {}x{} | mime={}",
+            vid.source,
+            vid.video_id,
+            is_cp,
+            vid.width.unwrap_or(0),
+            vid.height.unwrap_or(0),
+            vid.mime_type
+        );
+        assert!(is_cp, "Art Track should resolve via MV counterpart");
+        assert_ne!(vid.video_id, atv_track.video_id);
+
+        // Regression test: IVE - ELEVEN (0EK_M2taRIM) & Hearts2Hearts - STYLE (D3tUvbqOAAY)
+        // Must pick playable official MVs rather than unavailable third-party collab MVs.
+        let eleven_track = Track {
+            video_id: "0EK_M2taRIM".to_string(),
+            title: "ELEVEN".to_string(),
+            artists: vec![crate::models::ArtistRef {
+                name: "IVE".to_string(),
+                browse_id: None,
+            }],
+            album: None,
+            duration_seconds: Some(179),
+            thumbnail: String::new(),
+            is_explicit: false,
+        };
+        let (eleven_vid, eleven_cp) = resolver
+            .resolve_video_for_track(&eleven_track, 720)
+            .await
+            .expect("IVE ELEVEN video resolution failed");
+        println!(
+            "VIDEO(ELEVEN) resolved via {} | id={} | counterpart={} | {}x{}",
+            eleven_vid.source,
+            eleven_vid.video_id,
+            eleven_cp,
+            eleven_vid.width.unwrap_or(0),
+            eleven_vid.height.unwrap_or(0)
+        );
+        assert!(eleven_cp);
+        assert_eq!(eleven_vid.video_id, "--FmExEAsM8");
+
+        let style_track = Track {
+            video_id: "D3tUvbqOAAY".to_string(),
+            title: "STYLE".to_string(),
+            artists: vec![crate::models::ArtistRef {
+                name: "Hearts2Hearts".to_string(),
+                browse_id: None,
+            }],
+            album: None,
+            duration_seconds: Some(210),
+            thumbnail: String::new(),
+            is_explicit: false,
+        };
+        let (style_vid, style_cp) = resolver
+            .resolve_video_for_track(&style_track, 720)
+            .await
+            .expect("Hearts2Hearts STYLE video resolution failed");
+        println!(
+            "VIDEO(STYLE) resolved via {} | id={} | counterpart={} | {}x{}",
+            style_vid.source,
+            style_vid.video_id,
+            style_cp,
+            style_vid.width.unwrap_or(0),
+            style_vid.height.unwrap_or(0)
+        );
+        assert!(style_cp);
+        assert_eq!(style_vid.video_id, "n7kFRxFIPrI");
+
+        let db = Database::open_in_memory().unwrap();
+
+        // Test cold-start visitorData auto-bootstrap on a fresh InnerTubeClient (no prior Home/Search)
+        let cold_innertube = InnerTubeClient::new(http.clone());
+        let cold_meta = cold_innertube
+            .fetch_player_metadata(&first_track.video_id)
+            .await
+            .expect("cold-start player metadata failed");
+        assert!(
+            cold_meta.direct_audio.is_some(),
+            "cold-start player resolution should obtain visitorData and return direct audio"
+        );
+        println!(
+            "COLD_START_PLAYER ok | mime={}",
+            cold_meta.direct_audio.as_ref().unwrap().mime_type
+        );
+
+        // Test full 2 MB chunked background cache download & local HTTP video/audio Range proxy
+        let tmp_cache = std::env::temp_dir().join(format!(
+            "velune_live_cache_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let media_state = MediaServerState {
+            http: http.clone(),
+            db: db.clone(),
+            resolver: resolver.clone(),
+            cache_dir: tmp_cache.clone(),
+            session_token: cache_server::generate_session_token(),
+            in_flight_downloads: Arc::new(tokio::sync::Mutex::new(HashSet::new())),
+        };
+        let port = cache_server::start_media_server(media_state.clone())
+            .await
+            .expect("media server start failed");
+
+        let t0 = std::time::Instant::now();
+        let cached_row = cache_server::download_and_pin_track(&media_state, &first_track)
+            .await
+            .expect("chunked audio download failed");
+        println!(
+            "CHUNKED_DOWNLOAD ok | {} bytes in {:.2}s | mime={}",
+            cached_row.size_bytes,
+            t0.elapsed().as_secs_f64(),
+            cached_row.mime_type
+        );
+        assert!(cached_row.size_bytes > 100_000);
+
+        // Verify local /video/{id} proxy serves bounded 206 Partial Content quickly
+        // Use a no_proxy client for loopback 127.0.0.1 just like WebView2 does.
+        let local_http = reqwest::Client::builder()
+            .no_proxy()
+            .build()
+            .expect("local loopback http client failed");
+        let t1 = std::time::Instant::now();
+        let vid_proxy_url = format!(
+            "http://127.0.0.1:{port}/video/{}?token={}",
+            mv_vid.video_id, media_state.session_token
+        );
+        let vid_resp = local_http
+            .get(&vid_proxy_url)
+            .header("Range", "bytes=0-")
+            .send()
+            .await
+            .expect("local video proxy request failed");
+        let vid_status = vid_resp.status().as_u16();
+        let vid_cr = vid_resp
+            .headers()
+            .get("content-range")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+            .to_string();
+        let vid_bytes = vid_resp.bytes().await.expect("local video proxy body failed");
+        println!(
+            "VIDEO_PROXY | HTTP {} | {} bytes in {:.2}s | Content-Range={}",
+            vid_status,
+            vid_bytes.len(),
+            t1.elapsed().as_secs_f64(),
+            vid_cr
+        );
+        if vid_status != 206 {
+            println!("VIDEO_PROXY body: {}", String::from_utf8_lossy(&vid_bytes));
+        }
+        assert_eq!(vid_status, 206);
+        assert_eq!(vid_bytes.len(), 2 * 1024 * 1024);
+
+        let _ = std::fs::remove_dir_all(&tmp_cache);
+
+        let lyrics_svc = LyricsService::new(http, innertube, db);
+        let lyr = lyrics_svc
+            .get_lyrics(
+                &first_track.video_id,
+                &first_track.title,
+                &first_track.artist_display(),
+                first_track.album.as_ref().map(|a| a.name.as_str()),
+                first_track.duration_seconds,
+                "auto",
+                None,
+            )
+            .await;
+        println!(
+            "LYRICS provider={} | synced={} | lines={}",
+            lyr.provider,
+            lyr.synced,
+            lyr.lines.len()
+        );
+
+        let yt_lyr = lyrics_svc
+            .get_lyrics(
+                &first_track.video_id,
+                &first_track.title,
+                &first_track.artist_display(),
+                first_track.album.as_ref().map(|a| a.name.as_str()),
+                first_track.duration_seconds,
+                "ytmusic",
+                None,
+            )
+            .await;
+        println!(
+            "LYRICS(ytmusic) provider={} | synced={} | lines={} | has_plain={}",
+            yt_lyr.provider,
+            yt_lyr.synced,
+            yt_lyr.lines.len(),
+            yt_lyr.plain.is_some()
+        );
+    }
+}

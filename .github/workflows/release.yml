@@ -1,0 +1,118 @@
+name: Release Desktop Builds
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        description: 'Release tag name (e.g. v0.1.0)'
+        required: true
+        default: 'v0.1.0'
+
+permissions:
+  contents: write
+
+jobs:
+  publish-tauri:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows-latest
+            args: ''
+            is_windows: true
+          - platform: macos-latest
+            args: '--target aarch64-apple-darwin'
+            is_windows: false
+          - platform: macos-latest
+            args: '--target x86_64-apple-darwin'
+            is_windows: false
+          - platform: ubuntu-22.04
+            args: ''
+            is_windows: false
+
+    runs-on: ${{ matrix.platform }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
+      - name: Install Linux Tauri & GStreamer dependencies
+        if: matrix.platform == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libappindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            libasound2-dev \
+            libssl-dev \
+            libayatana-appindicator3-dev \
+            libgstreamer1.0-dev \
+            libgstreamer-plugins-base1.0-dev \
+            gstreamer1.0-plugins-good \
+            gstreamer1.0-plugins-bad \
+            gstreamer1.0-libav
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Run Rust unit tests before packaging
+        working-directory: src-tauri
+        run: cargo test --lib
+
+      - name: Build Tauri installers & upload to Draft Release
+        id: tauri_build
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: "${{ github.event_name == 'workflow_dispatch' && inputs.tag_name || github.ref_name }}"
+          releaseName: "Velune Desktop ${{ github.event_name == 'workflow_dispatch' && inputs.tag_name || github.ref_name }}"
+          releaseBody: |
+            ## Velune Desktop
+
+            Unofficial community desktop YouTube Music client (GPL-3.0).
+
+            ### Downloads
+            - **Windows (x64)**: NSIS `.exe` installer, `.msi` installer, or standalone `velune-desktop-windows-x64-portable.exe`
+            - **macOS**: `.dmg` (Apple Silicon `aarch64` and Intel `x86_64`)
+            - **Linux (x64)**: `.AppImage` (with bundled GStreamer codecs) or `.deb`
+
+            > **Windows SmartScreen note:** Release binaries are currently unsigned open-source builds. On first run, Windows SmartScreen may show *"Windows protected your PC"* — click **More info → Run anyway** after verifying the SHA-256 checksum.
+          releaseDraft: true
+          prerelease: false
+          args: ${{ matrix.args }}
+
+      - name: Attach standalone Windows portable executable & SHA-256 checksum
+        if: matrix.is_windows
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag_name || github.ref_name }}
+        run: |
+          $src = "src-tauri/target/release/velune-desktop.exe"
+          $portable = "velune-desktop-windows-x64-portable.exe"
+          Copy-Item $src $portable
+          $hash = (Get-FileHash $portable -Algorithm SHA256).Hash
+          "$hash  $portable" | Out-File -Encoding ascii "velune-desktop-windows-x64-portable.sha256.txt"
+          gh release upload "$env:RELEASE_TAG" $portable "velune-desktop-windows-x64-portable.sha256.txt" --clobber

@@ -1,0 +1,355 @@
+@import "tailwindcss";
+
+:root {
+  /* Warm OLED obsidian base — zero cool SaaS blue-gray */
+  --bg-base: #070707;
+  --bg-rail: #0a0a0a;
+  --bg-surface: #141413;
+  --bg-elevated: #1d1d1b;
+  --hairline: rgba(255, 255, 255, 0.07);
+
+  --ink-1: #f5f5f4;
+  --ink-2: #a09d97;
+  --ink-3: #66635e;
+
+  /* Default warm stone-olive Velune tonal palette (overridden dynamically from artwork) */
+  --accent: #d8d1be;
+  --accent-rgb: 216, 209, 190;
+  --pill-bg: rgba(216, 209, 190, 0.16);
+  --pill-border: rgba(216, 209, 190, 0.26);
+  --tonal-bg-hi: #2b2720;
+  --tonal-bg: #1e1b16;
+  --tonal-bg-lo: #100e0c;
+
+  /* Typography */
+  --font-display: "Outfit", "Segoe UI Variable Display", system-ui, sans-serif;
+  --font-body: "DM Sans", "Segoe UI Variable Text", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", "Cascadia Mono", monospace;
+
+  /* Custom motion curves */
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-out-quart: cubic-bezier(0.25, 1, 0.5, 1);
+  --ease-out-quint: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+  --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  background-color: var(--bg-base);
+  color: var(--ink-1);
+  font-family: var(--font-body);
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Freeze all CSS animations immediately while hidden in Windows System Tray */
+html.velune-hidden *,
+html.velune-hidden *::before,
+html.velune-hidden *::after {
+  animation-play-state: paused !important;
+}
+
+/* Skip off-screen layout, paint, and image compositing in long playlists & Home shelves */
+.track-row-item {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 60px;
+}
+
+.shelf-section {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 320px;
+}
+
+::selection {
+  background-color: rgba(var(--accent-rgb), 0.28);
+  color: #ffffff;
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.font-num {
+  font-variant-numeric: tabular-nums;
+}
+
+.font-mono-num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Tactile press feel — explicit properties only */
+.pressable {
+  transition:
+    transform 150ms var(--ease-out),
+    background-color 180ms ease,
+    border-color 180ms ease,
+    color 180ms ease,
+    opacity 180ms ease;
+}
+.pressable:active {
+  transform: scale(0.97);
+}
+
+/* Architectural double-bezel glass frame (concentric radii: 28px outer / 23px inner) */
+.velune-bezel {
+  padding: 5px;
+  border-radius: 28px;
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.065) 0%,
+    rgba(255, 255, 255, 0.02) 100%
+  );
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.09),
+    0 20px 48px rgba(0, 0, 0, 0.52);
+}
+
+.velune-bezel-inner {
+  border-radius: 23px;
+  background-color: #121211;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+/* Specular top-edge highlight for floating surfaces & active pills */
+.velune-specular {
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.09);
+}
+
+/* Subtle section entrance reveal (GPU-composited only) */
+.reveal-up {
+  animation: revealUp 340ms var(--ease-spring) both;
+}
+
+@keyframes revealUp {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* Popover entrance (never from scale(0)) */
+.popover-enter {
+  animation: popIn 160ms var(--ease-out) forwards;
+}
+
+@keyframes popIn {
+  from {
+    opacity: 0;
+    transform: scale(0.96) translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+/* Centered modal dialog entrance */
+.modal-enter {
+  animation: modalPop 200ms var(--ease-out) forwards;
+}
+
+@keyframes modalPop {
+  from {
+    opacity: 0;
+    transform: scale(0.965) translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+/* Drawer & Stage transitions */
+.stage-enter {
+  animation: stageSlideUp 280ms var(--ease-drawer) forwards;
+}
+
+@keyframes stageSlideUp {
+  from {
+    opacity: 0;
+    transform: translateY(24px) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.drawer-enter {
+  animation: drawerSlideIn 240ms var(--ease-drawer) forwards;
+}
+
+@keyframes drawerSlideIn {
+  from {
+    opacity: 0;
+    transform: translateX(20px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+/* Smooth GPU-composited audio level bars */
+.velune-eq-bar {
+  transform-origin: bottom center;
+  animation: veluneEqPulse 1.05s var(--ease-out) infinite alternate;
+}
+
+@keyframes veluneEqPulse {
+  0% {
+    transform: scaleY(0.28);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+  100% {
+    transform: scaleY(0.45);
+  }
+}
+
+/* Liquid artwork & view change micro-transitions */
+.track-swap {
+  animation: trackSwap 280ms var(--ease-out-quint) both;
+}
+
+@keyframes trackSwap {
+  from {
+    opacity: 0;
+    transform: scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.view-enter {
+  animation: viewEnter 200ms var(--ease-out-quart) both;
+}
+
+@keyframes viewEnter {
+  from {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* Crisp Like heart pop + delicate ring ripple */
+.heart-pop {
+  animation: heartPop 280ms var(--ease-out-quint);
+}
+
+@keyframes heartPop {
+  0% {
+    transform: scale(0.84);
+  }
+  45% {
+    transform: scale(1.22);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+.heart-ring {
+  animation: heartRing 400ms var(--ease-out-quart) forwards;
+}
+
+@keyframes heartRing {
+  0% {
+    opacity: 0.65;
+    transform: scale(0.55);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.85);
+  }
+}
+
+/* Directional tactile nudge on Skip Prev / Next */
+.nudge-left {
+  animation: nudgeLeft 210ms var(--ease-out-quint);
+}
+.nudge-right {
+  animation: nudgeRight 210ms var(--ease-out-quint);
+}
+
+@keyframes nudgeLeft {
+  0% {
+    transform: translateX(0);
+  }
+  40% {
+    transform: translateX(-3px);
+  }
+  100% {
+    transform: translateX(0);
+  }
+}
+
+@keyframes nudgeRight {
+  0% {
+    transform: translateX(0);
+  }
+  40% {
+    transform: translateX(3px);
+  }
+  100% {
+    transform: translateX(0);
+  }
+}
+
+/* Quiet minimal scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.12);
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.25);
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
