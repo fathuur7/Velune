@@ -114,6 +114,7 @@ export default function App() {
   const [lyrics, setLyrics] = useState<LyricsData | null>(null);
   const [lyricsLoading, setLyricsLoading] = useState(false);
   const [lyricsBrowseId, setLyricsBrowseId] = useState<string | null>(null);
+  const lyricsTrackIdRef = useRef<string | null>(null);
 
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const toastCounter = useRef(1);
@@ -394,8 +395,10 @@ export default function App() {
       setIsBuffering(true);
       currentTimeRef.current = initialSeekSeconds;
       engineRef.current?.setSeedTime(initialSeekSeconds, track.durationSeconds ?? 0);
-      setLyrics(null);
-      setLyricsBrowseId(null);
+      if (lyricsTrackIdRef.current !== track.videoId) {
+        setLyrics(null);
+        setLyricsBrowseId(null);
+      }
 
       try {
         let info: ResolvedStreamInfo;
@@ -621,10 +624,12 @@ export default function App() {
   // Fetch synced lyrics whenever active track or preferred provider changes
   useEffect(() => {
     if (!currentTrack) {
+      lyricsTrackIdRef.current = null;
       setLyrics(null);
       return;
     }
     let cancelled = false;
+    lyricsTrackIdRef.current = currentTrack.videoId;
     setLyricsLoading(true);
 
     void api

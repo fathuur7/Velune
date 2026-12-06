@@ -219,16 +219,18 @@ export function NowPlayingStage({
     };
   }, [open, mediaMode, track?.videoId, videoRetrySeq]);
 
-  // Explicitly release hardware video decoder & stream when unmounting or leaving Video mode
+  // Explicitly release hardware video decoder & stream when unmounting or leaving Video mode.
+  // Capture `v` in the effect body so the previous render's cleanup never strips `src` off a newly mounted <video>.
   useEffect(() => {
+    const v = videoRef.current;
     return () => {
-      const v = videoRef.current;
       if (v) {
         v.pause();
         v.removeAttribute("src");
+        v.load();
       }
     };
-  }, [open, mediaMode, videoInfo?.streamUrl]);
+  }, [open, mediaMode, videoInfo?.streamUrl, videoRetrySeq]);
 
   // Sync muted <video> element to audio engine master clock without aborting in-flight seeks
   useEffect(() => {
