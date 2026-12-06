@@ -100,7 +100,7 @@ export function AboutModal({ open, onClose }: AboutModalProps) {
                     Velune Desktop
                   </h2>
                   <span className="font-mono-num text-[11px] px-2 py-0.5 rounded-full bg-white/[0.06] text-[#a09d97]">
-                    v0.1.1
+                    v0.1.2
                   </span>
                 </div>
                 <p className="text-xs text-[#a09d97] mt-0.5">

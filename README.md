@@ -7,7 +7,7 @@
 **A fast, ad-free, open-source YouTube Music desktop client built with Rust, Tauri v2, and React.**
 
 [![No Ads](https://img.shields.io/badge/Ads-No%20Ads%20%E2%80%A2%20Free-10b981?style=for-the-badge)](https://github.com/fathuur7/Velune/releases/latest)
-[![Release](https://img.shields.io/badge/Release-v0.1.1-3b82f6?style=for-the-badge)](https://github.com/fathuur7/Velune/releases/tag/v0.1.1)
+[![Release](https://img.shields.io/badge/Release-v0.1.2-3b82f6?style=for-the-badge)](https://github.com/fathuur7/Velune/releases/tag/v0.1.2)
 [![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux-6366f1?style=for-the-badge)](#download--installation)
 [![Stack](https://img.shields.io/badge/Built%20With-Rust%20%2B%20Tauri%20v2-f97316?style=for-the-badge)](#architecture)
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-22c55e?style=for-the-badge)](./LICENSE)
@@ -26,7 +26,8 @@
 
 | Feature | Details |
 | --- | --- |
-| **No Ads & No Trackers** | Stream music and official music videos directly from YouTube Music with **zero audio/video ads**, zero telemetry, zero analytics, and no account sign-in required. |
+| **No Ads & No Trackers** | Stream music and official music videos directly from YouTube Music with **zero audio/video ads**, zero telemetry, zero analytics, and optional sign-in (works anonymously out of the box). |
+| **YouTube Music Account Login & Sync** | Optional 100% client-side sign-in (no external server) via an isolated Tauri v2 WebView window or Paste Cookie fallback — encrypted locally with **Windows DPAPI** for Personalized Home, 2-way Liked Songs sync, and your YouTube Music Playlists & Saved Albums. |
 | **Background Playback & System Tray** | Closing the window keeps playback running quietly in the System Tray, with full OS media controls (`SMTC` on Windows / `MPRIS` on Linux) and single-instance focus restore. |
 | **Song & Official Music Video Mode** | Toggle between album artwork and synced 720p official Music Videos inside Now Playing — including automatic Art Track → Official MV matching, drift-corrected sync, Theater mode, and unthrottled 2 MB chunked streaming. |
 | **Word-Synced Karaoke Lyrics** | Multi-provider synced lyrics powered by **BetterLyrics** (word-level TTML), **LRCLIB** (LRC / Enhanced LRC), and **YouTube Music**, complete with click-to-seek, timing offset controls, and local SQLite caching. |
@@ -41,7 +42,7 @@ Download prebuilt binaries from **[GitHub Releases](https://github.com/fathuur7/
 
 | Platform | Available Builds | Notes |
 | --- | --- | --- |
-| **Windows 10 / 11 (x64)** | [`Velune.Desktop_0.1.1_x64_en-US.msi`](https://github.com/fathuur7/Velune/releases/download/v0.1.1/Velune.Desktop_0.1.1_x64_en-US.msi) (MSI Installer — recommended)<br>[`Velune.Desktop_0.1.1_x64-setup.exe`](https://github.com/fathuur7/Velune/releases/download/v0.1.1/Velune.Desktop_0.1.1_x64-setup.exe) (NSIS Installer)<br>[`velune-desktop-windows-x64-portable.zip`](https://github.com/fathuur7/Velune/releases/download/v0.1.1/velune-desktop-windows-x64-portable.zip) / [`.exe`](https://github.com/fathuur7/Velune/releases/download/v0.1.1/velune-desktop-windows-x64-portable.exe) (Portable) | Portable `.exe` needs **zero extra DLLs**, no Node.js, no Rust, and no `yt-dlp`. Only Microsoft Edge WebView2 Runtime is required (preinstalled on Windows 11 and modern Windows 10). |
+| **Windows 10 / 11 (x64)** | [`Velune.Desktop_0.1.2_x64_en-US.msi`](https://github.com/fathuur7/Velune/releases/download/v0.1.2/Velune.Desktop_0.1.2_x64_en-US.msi) (MSI Installer — recommended)<br>[`Velune.Desktop_0.1.2_x64-setup.exe`](https://github.com/fathuur7/Velune/releases/download/v0.1.2/Velune.Desktop_0.1.2_x64-setup.exe) (NSIS Installer)<br>[`velune-desktop-windows-x64-portable.zip`](https://github.com/fathuur7/Velune/releases/download/v0.1.2/velune-desktop-windows-x64-portable.zip) / [`.exe`](https://github.com/fathuur7/Velune/releases/download/v0.1.2/velune-desktop-windows-x64-portable.exe) (Portable) | Portable `.exe` needs **zero extra DLLs**, no Node.js, no Rust, and no `yt-dlp`. Only Microsoft Edge WebView2 Runtime is required (preinstalled on Windows 11 and modern Windows 10). |
 | **macOS 11+ (Apple Silicon & Intel)** | `.dmg` (`aarch64` & `x86_64`) via GitHub Actions Release workflow | Unsigned builds require right-click → **Open** on first launch. |
 | **Linux (x64)** | `.AppImage` & `.deb` via GitHub Actions Release workflow | `.AppImage` bundles the GStreamer media framework; `.deb` recommends `gstreamer1.0-libav`, `gstreamer1.0-plugins-good`, `gstreamer1.0-plugins-bad`, and `libayatana-appindicator3-1`. |
 
@@ -49,7 +50,7 @@ Download prebuilt binaries from **[GitHub Releases](https://github.com/fathuur7/
 
 Community open-source builds are currently **unsigned** (no paid Authenticode certificate). On first launch, Windows SmartScreen may show *"Windows protected your PC"*:
 
-1. Verify the downloaded portable executable against [`velune-desktop-windows-x64-portable.sha256.txt`](https://github.com/fathuur7/Velune/releases/download/v0.1.1/velune-desktop-windows-x64-portable.sha256.txt) (and GitHub Build Provenance attestations in the Release):
+1. Verify the downloaded portable executable against [`velune-desktop-windows-x64-portable.sha256.txt`](https://github.com/fathuur7/Velune/releases/download/v0.1.2/velune-desktop-windows-x64-portable.sha256.txt) (and GitHub Build Provenance attestations in the Release):
    ```powershell
    Get-FileHash .\velune-desktop-windows-x64-portable.exe -Algorithm SHA256
    ```
@@ -81,6 +82,7 @@ Full credit and appreciation go to the original authors and open-source projects
 ## Architecture
 
 - **Rust Backend (`src-tauri/src/`)**:
+  - `auth.rs`: Pure-Rust RFC 3174 SHA-1, `SAPISIDHASH` request signer, and local Windows DPAPI (`CryptProtectData`/`CryptUnprotectData`) encrypted session storage (owner-only `0600` on Unix).
   - `http_client.rs`: Shared `reqwest` client (`rustls`) with idle `read_timeout` (never cuts off long streams) and custom CA bundle support.
   - `innertube.rs`: Native Rust YouTube Music InnerTube client (`WEB_REMIX` for browsing/search/lyrics; `VISIONOS` / `ANDROID_VR` / `ANDROID_MUSIC` / `IOS_MUSIC` for `/player` audio & video streams with automatic `visitorData` bootstrap).
   - `stream_resolver.rs`: 2-tier audio & video resolver (direct InnerTube with multi-candidate official MV ranking → optional `yt-dlp` fallback).
