@@ -36,6 +36,35 @@
 | **Local Library & Listening Stats** | Liked Songs, custom Local Playlists, Play History, Listening Stats, and persisted Queue & playback position stored locally in SQLite. |
 | **Lightweight Native Shell** | Native Rust backend (~13 MB private RAM, 0% idle CPU) paired with a zero-blur dark desktop UI that pauses canvas animations when minimized to tray. |
 
+## Feature Previews
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <strong>Now Playing &amp; Word-Synced Karaoke Lyrics</strong><br /><br />
+      <img src="./docs/screenshots/now-playing-lyrics.png" alt="Velune Desktop — Now Playing and Word-Synced Karaoke Lyrics" width="100%" /><br />
+      <sub>Dynamic cover-art tonal backdrop, word-level BetterLyrics / LRCLIB / YouTube lyrics with timing offset, live spectrum visualizer, and Canvas2D wavy scrubber.</sub>
+    </td>
+    <td width="50%" valign="top">
+      <strong>Official Music Video Mode (720p + Theater)</strong><br /><br />
+      <img src="./docs/screenshots/video-mode.png" alt="Velune Desktop — Official Music Video 720p Mode with Synced Lyrics" width="100%" /><br />
+      <sub>Instant <strong>Song | Video</strong> switching with automatic Art Track → Official MV matching, drift-corrected 720p playback, Theater mode, and live lyrics side-by-side.</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <strong>Built-in Audio Studio &amp; 10-Band Equalizer</strong><br /><br />
+      <img src="./docs/screenshots/audio-studio.png" alt="Velune Desktop — Audio Studio with Live Spectrum and 10-Band EQ" width="100%" /><br />
+      <sub>Live frequency spectrum, 10-band graphic EQ with presets, equal-power crossfade, playback speed with vocal pitch preservation, EBU R128 loudness normalization, and auto-cache.</sub>
+    </td>
+    <td width="50%" valign="top">
+      <strong>Local YouTube Music Account &amp; Sync</strong><br /><br />
+      <img src="./docs/screenshots/account-sync.png" alt="Velune Desktop — Local YouTube Music Account Sign-in Modal" width="100%" /><br />
+      <sub>Optional 100% client-side login via isolated Tauri v2 WebView or Paste Cookie, encrypted locally with Windows DPAPI for Personalized Home, 2-way Liked Songs, and Playlists.</sub>
+    </td>
+  </tr>
+</table>
+
 ## Download & Installation
 
 Download prebuilt binaries from **[GitHub Releases](https://github.com/fathuur7/Velune/releases/latest)**:
