@@ -338,6 +338,26 @@ pub struct PersistedQueue {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct AccountProfile {
+    pub name: String,
+    pub handle: Option<String>,
+    pub email: Option<String>,
+    pub avatar_url: Option<String>,
+    pub channel_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct YtmSyncResult {
+    pub liked_synced: usize,
+    pub playlists_found: usize,
+    pub albums_found: usize,
+    pub account_playlists: Vec<BrowseItem>,
+    pub saved_albums: Vec<BrowseItem>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct BackendBootstrap {
     pub server_port: u16,
     pub server_token: String,
@@ -348,4 +368,5 @@ pub struct BackendBootstrap {
     pub liked_ids: Vec<String>,
     pub cached_ids: Vec<String>,
     pub pinned_ids: Vec<String>,
+    pub account: Option<AccountProfile>,
 }

@@ -1,5 +1,6 @@
+use crate::auth::{build_sapisidhash, extract_sapisid, normalize_cookie_header};
 use crate::models::{
-    AlbumDetail, AlbumRef, ArtistDetail, ArtistRef, BrowseItem, HomePageData,
+    AccountProfile, AlbumDetail, AlbumRef, ArtistDetail, ArtistRef, BrowseItem, HomePageData,
     PlaylistContinuationData, PlaylistDetail, SearchPageData, SearchSuggestionsData, ShelfSection,
     Track, UpNextData,
 };
@@ -79,12 +80,20 @@ pub struct VideoPlayerMetadata {
     pub direct_video: Option<DirectVideoCandidate>,
 }
 
+#[derive(Debug, Clone)]
+struct AuthHeadersState {
+    cookie: String,
+    sapisid: String,
+    auth_user: String,
+}
+
 #[derive(Clone)]
 pub struct InnerTubeClient {
     http: reqwest::Client,
     hl: String,
     gl: String,
     visitor_data: Arc<RwLock<Option<String>>>,
+    auth_session: Arc<RwLock<Option<AuthHeadersState>>>,
 }
 
 impl InnerTubeClient {
@@ -94,7 +103,32 @@ impl InnerTubeClient {
             hl: "en".to_string(),
             gl: "US".to_string(),
             visitor_data: Arc::new(RwLock::new(None)),
+            auth_session: Arc::new(RwLock::new(None)),
         }
+    }
+
+    pub async fn set_auth_cookie(&self, session: Option<(&str, &str)>) {
+        let next = session.and_then(|(raw_cookie, auth_user)| {
+            let norm = normalize_cookie_header(raw_cookie);
+            let sapisid = extract_sapisid(&norm)?;
+            let au = if auth_user.trim().is_empty() {
+                "0".to_string()
+            } else {
+                auth_user.trim().to_string()
+            };
+            Some(AuthHeadersState {
+                cookie: norm,
+                sapisid,
+                auth_user: au,
+            })
+        });
+        *self.auth_session.write().await = next;
+        // Reset visitorData so subsequent Home/Browse requests bind cleanly to the new auth state
+        *self.visitor_data.write().await = None;
+    }
+
+    pub async fn is_authenticated(&self) -> bool {
+        self.auth_session.read().await.is_some()
     }
 
     async fn get_visitor_data(&self) -> Option<String> {
@@ -141,6 +175,7 @@ impl InnerTubeClient {
 
     async fn post_web_remix(&self, endpoint: &str, mut body: Value) -> Result<Value, InnerTubeError> {
         let vd = self.get_visitor_data().await;
+        let auth = self.auth_session.read().await.clone();
         if let Some(obj) = body.as_object_mut() {
             obj.insert("context".to_string(), self.web_remix_context(vd.as_deref()));
         }
@@ -159,6 +194,13 @@ impl InnerTubeClient {
         if let Some(ref v) = vd {
             req = req.header("X-Goog-Visitor-Id", v.as_str());
         }
+        if let Some(ref a) = auth {
+            let auth_hdr = build_sapisidhash(&a.sapisid, ORIGIN_YTM);
+            req = req
+                .header("Cookie", a.cookie.as_str())
+                .header("Authorization", auth_hdr)
+                .header("X-Goog-AuthUser", a.auth_user.as_str());
+        }
         let resp = req.json(&body).send().await?;
 
         if !resp.status().is_success() {
@@ -167,6 +209,138 @@ impl InnerTubeClient {
         let val = resp.json::<Value>().await?;
         self.capture_visitor_data(&val).await;
         Ok(val)
+    }
+
+    /// Validates a Google/YouTube Music session cookie against `account/account_menu`
+    /// and returns the signed-in user's profile.
+    pub async fn verify_account_cookie(
+        &self,
+        raw_cookie: &str,
+        auth_user: &str,
+    ) -> Result<AccountProfile, InnerTubeError> {
+        let norm_cookie = normalize_cookie_header(raw_cookie);
+        let sapisid = extract_sapisid(&norm_cookie).ok_or_else(|| {
+            InnerTubeError::Parse(
+                "Missing SAPISID / __Secure-3PAPISID cookie — sign in to YouTube Music first"
+                    .to_string(),
+            )
+        })?;
+        let au = if auth_user.trim().is_empty() {
+            "0"
+        } else {
+            auth_user.trim()
+        };
+        let auth_hdr = build_sapisidhash(&sapisid, ORIGIN_YTM);
+
+        let body = json!({
+            "deviceTheme": "DEVICE_THEME_SUPPORTED",
+            "userInterfaceTheme": "USER_INTERFACE_THEME_DARK",
+            "context": self.web_remix_context(None),
+        });
+
+        let resp = self
+            .http
+            .post(format!("{API_BASE_YTM}account/account_menu?prettyPrint=false"))
+            .header("User-Agent", USER_AGENT_WEB)
+            .header("Origin", ORIGIN_YTM)
+            .header("Referer", REFERER_YTM)
+            .header("X-Goog-Api-Format-Version", "1")
+            .header("X-YouTube-Client-Name", WEB_REMIX_ID)
+            .header("X-YouTube-Client-Version", WEB_REMIX_VERSION)
+            .header("X-Origin", ORIGIN_YTM)
+            .header("Accept-Language", "en-US,en;q=0.9")
+            .header("Cookie", norm_cookie.as_str())
+            .header("Authorization", auth_hdr)
+            .header("X-Goog-AuthUser", au)
+            .json(&body)
+            .send()
+            .await?;
+
+        if !resp.status().is_success() {
+            return Err(InnerTubeError::Status(resp.status().as_u16()));
+        }
+        let val = resp.json::<Value>().await?;
+        parse_account_menu_profile(&val).ok_or_else(|| {
+            InnerTubeError::Parse(
+                "Session is not signed in or cookie has expired".to_string(),
+            )
+        })
+    }
+
+    /// Syncs a Like / Unlike action back to the signed-in YouTube Music account.
+    pub async fn set_like_status(&self, video_id: &str, liked: bool) -> Result<(), InnerTubeError> {
+        if !self.is_authenticated().await {
+            return Ok(());
+        }
+        let endpoint = if liked { "like/like" } else { "like/removelike" };
+        let _ = self
+            .post_web_remix(endpoint, json!({ "target": { "videoId": video_id } }))
+            .await?;
+        Ok(())
+    }
+
+    /// Fetches the signed-in user's YouTube Music Liked Songs playlist (`LM`), following
+    /// up to `max_pages` continuation pages.
+    pub async fn get_ytm_liked_tracks(&self, max_pages: usize) -> Result<Vec<Track>, InnerTubeError> {
+        let mut detail = self.get_playlist("LM").await?;
+        let mut tracks = std::mem::take(&mut detail.tracks);
+        let mut next_cont = detail.continuation;
+        let mut pages = 1usize;
+
+        while pages < max_pages {
+            let Some(token) = next_cont else {
+                break;
+            };
+            let Ok(page) = self.get_playlist_continuation(&token).await else {
+                break;
+            };
+            if page.tracks.is_empty() {
+                break;
+            }
+            tracks.extend(page.tracks);
+            next_cont = page.continuation;
+            pages += 1;
+        }
+
+        let mut seen = HashSet::new();
+        tracks.retain(|t| !t.video_id.is_empty() && seen.insert(t.video_id.clone()));
+        Ok(tracks)
+    }
+
+    /// Fetches the signed-in user's YouTube Music Library playlists (`FEmusic_liked_playlists`).
+    pub async fn get_ytm_library_playlists(&self) -> Result<Vec<BrowseItem>, InnerTubeError> {
+        let val = self
+            .post_web_remix("browse", json!({ "browseId": "FEmusic_liked_playlists" }))
+            .await?;
+        let sections = parse_browse_sections(&val);
+        let mut out = Vec::new();
+        for sec in sections {
+            for item in sec.items {
+                if let BrowseItem::Playlist { ref browse_id, .. } = item {
+                    if !browse_id.is_empty() && browse_id != "VLLM" && browse_id != "LM" {
+                        out.push(item);
+                    }
+                }
+            }
+        }
+        Ok(dedupe_browse_items(out))
+    }
+
+    /// Fetches the signed-in user's saved albums (`FEmusic_liked_albums`).
+    pub async fn get_ytm_saved_albums(&self) -> Result<Vec<BrowseItem>, InnerTubeError> {
+        let val = self
+            .post_web_remix("browse", json!({ "browseId": "FEmusic_liked_albums" }))
+            .await?;
+        let sections = parse_browse_sections(&val);
+        let mut out = Vec::new();
+        for sec in sections {
+            for item in sec.items {
+                if matches!(item, BrowseItem::Album { .. }) {
+                    out.push(item);
+                }
+            }
+        }
+        Ok(dedupe_browse_items(out))
     }
 
     pub async fn get_home(&self) -> Result<HomePageData, InnerTubeError> {
@@ -1301,6 +1475,63 @@ fn pick_best_direct_video_format(
     best.map(|(_, c)| c)
 }
 
+fn find_nested_object<'a>(val: &'a Value, target_key: &str) -> Option<&'a Value> {
+    match val {
+        Value::Object(map) => {
+            if let Some(found) = map.get(target_key) {
+                return Some(found);
+            }
+            for child in map.values() {
+                if let Some(found) = find_nested_object(child, target_key) {
+                    return Some(found);
+                }
+            }
+            None
+        }
+        Value::Array(arr) => {
+            for child in arr {
+                if let Some(found) = find_nested_object(child, target_key) {
+                    return Some(found);
+                }
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+fn parse_account_menu_profile(val: &Value) -> Option<AccountProfile> {
+    let header = find_nested_object(val, "activeAccountHeaderRenderer")?;
+    let name = header
+        .get("accountName")
+        .map(runs_to_string)
+        .filter(|s| !s.is_empty())?;
+    let handle = header
+        .get("channelHandle")
+        .map(runs_to_string)
+        .filter(|s| !s.is_empty());
+    let email = header
+        .get("email")
+        .map(runs_to_string)
+        .filter(|s| !s.is_empty());
+    let avatar_url = header
+        .pointer("/accountPhoto/thumbnails")
+        .and_then(best_thumbnail);
+    let channel_id = find_nested_object(val, "browseEndpoint")
+        .and_then(|ep| ep.get("browseId"))
+        .and_then(|v| v.as_str())
+        .filter(|id| id.starts_with("UC"))
+        .map(|s| s.to_string());
+
+    Some(AccountProfile {
+        name,
+        handle,
+        email,
+        avatar_url,
+        channel_id,
+    })
+}
+
 fn extract_mv_counterpart(val: &Value, video_id: &str) -> Option<String> {
     let tabs = val
         .pointer("/contents/singleColumnMusicWatchNextResultsRenderer/tabbedRenderer/watchNextTabbedResultsRenderer/tabs")
@@ -2408,5 +2639,49 @@ mod tests {
         });
         assert!(!detect_is_art_track(&mv, Some(1280), Some(720)));
         assert!(detect_is_art_track(&mv, Some(720), Some(720)));
+    }
+
+    #[test]
+    fn parses_account_menu_profile_fixture() {
+        let sample = json!({
+            "actions": [{
+                "openPopupAction": {
+                    "popup": {
+                        "multiPageMenuRenderer": {
+                            "header": {
+                                "activeAccountHeaderRenderer": {
+                                    "accountName": { "runs": [{ "text": "Fathur" }] },
+                                    "email": { "runs": [{ "text": "fathur@example.com" }] },
+                                    "channelHandle": { "runs": [{ "text": "@fathuur7" }] },
+                                    "accountPhoto": {
+                                        "thumbnails": [
+                                            { "url": "https://yt3.googleusercontent.com/s88-c-k-c0x00ffffff-no-rj", "width": 88, "height": 88 }
+                                        ]
+                                    }
+                                }
+                            },
+                            "sections": [{
+                                "multiPageMenuSectionRenderer": {
+                                    "items": [{
+                                        "compactLinkRenderer": {
+                                            "navigationEndpoint": {
+                                                "browseEndpoint": { "browseId": "UCxyz123456789" }
+                                            }
+                                        }
+                                    }]
+                                }
+                            }]
+                        }
+                    }
+                }
+            }]
+        });
+
+        let prof = parse_account_menu_profile(&sample).expect("expected profile");
+        assert_eq!(prof.name, "Fathur");
+        assert_eq!(prof.handle.as_deref(), Some("@fathuur7"));
+        assert_eq!(prof.email.as_deref(), Some("fathur@example.com"));
+        assert_eq!(prof.channel_id.as_deref(), Some("UCxyz123456789"));
+        assert!(prof.avatar_url.unwrap().starts_with("https://yt3.googleusercontent.com/"));
     }
 }

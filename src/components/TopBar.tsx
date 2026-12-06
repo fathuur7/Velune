@@ -5,9 +5,10 @@ import {
   Search,
   X,
   SlidersHorizontal,
+  User,
 } from "lucide-react";
-import { api } from "../api/tauri";
-import type { BrowseItem, SearchSuggestionsData, Track } from "../types/music";
+import { api, proxyImageUrl } from "../api/tauri";
+import type { AccountProfile, BrowseItem, SearchSuggestionsData, Track } from "../types/music";
 
 interface TopBarProps {
   searchInputRef: React.RefObject<HTMLInputElement | null>;
@@ -16,10 +17,14 @@ interface TopBarProps {
   canGoForward: boolean;
   eqEnabled: boolean;
   studioOpen: boolean;
+  account: AccountProfile | null;
+  serverPort: number;
+  serverToken: string;
   onBack: () => void;
   onForward: () => void;
   onSubmitSearch: (query: string) => void;
   onToggleStudio: () => void;
+  onOpenAccount: () => void;
   onPlayTrack: (track: Track) => void;
   onOpenAlbum: (browseId: string) => void;
   onOpenArtist: (browseId: string) => void;
@@ -33,10 +38,14 @@ export function TopBar({
   canGoForward,
   eqEnabled,
   studioOpen,
+  account,
+  serverPort,
+  serverToken,
   onBack,
   onForward,
   onSubmitSearch,
   onToggleStudio,
+  onOpenAccount,
   onPlayTrack,
   onOpenAlbum,
   onOpenArtist,
@@ -215,22 +224,55 @@ export function TopBar({
         )}
       </div>
 
-      {/* Single quiet Audio / EQ toggle button — zero technical slop badges */}
-      <button
-        type="button"
-        onClick={onToggleStudio}
-        className={`pressable relative w-9 h-9 rounded-full flex items-center justify-center ${
-          studioOpen
-            ? "bg-[var(--pill-bg)] text-[var(--accent)]"
-            : "text-[#9b9994] hover:text-[#f5f5f4] hover:bg-white/[0.06]"
-        }`}
-        title="Equalizer & Audio Settings (E)"
-      >
-        <SlidersHorizontal className="w-[17px] h-[17px]" />
-        {eqEnabled && (
-          <span className="absolute top-2 right-2 w-1.5 h-1.5 rounded-full bg-[var(--accent)]" />
+      {/* Audio Studio + YouTube Music Account controls */}
+      <div className="flex items-center gap-2">
+        <button
+          type="button"
+          onClick={onToggleStudio}
+          className={`pressable relative w-9 h-9 rounded-full flex items-center justify-center ${
+            studioOpen
+              ? "bg-[var(--pill-bg)] text-[var(--accent)]"
+              : "text-[#9b9994] hover:text-[#f5f5f4] hover:bg-white/[0.06]"
+          }`}
+          title="Equalizer & Audio Settings (E)"
+        >
+          <SlidersHorizontal className="w-[17px] h-[17px]" />
+          {eqEnabled && (
+            <span className="absolute top-2 right-2 w-1.5 h-1.5 rounded-full bg-[var(--accent)]" />
+          )}
+        </button>
+
+        {account ? (
+          <button
+            type="button"
+            onClick={onOpenAccount}
+            className="pressable w-9 h-9 rounded-full overflow-hidden ring-1 ring-[var(--pill-border)] hover:ring-[var(--accent)] bg-[var(--pill-bg)] flex items-center justify-center shrink-0"
+            title={`${account.name} — YouTube Music Account`}
+          >
+            {account.avatarUrl ? (
+              <img
+                src={proxyImageUrl(serverPort, serverToken, account.avatarUrl)}
+                alt={account.name}
+                className="w-full h-full object-cover"
+              />
+            ) : (
+              <span className="text-xs font-display font-bold text-[var(--accent)]">
+                {account.name.slice(0, 1).toUpperCase()}
+              </span>
+            )}
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={onOpenAccount}
+            className="pressable inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/[0.055] hover:bg-white/[0.1] border border-white/[0.08] text-xs font-medium text-[#e7e5e4]"
+            title="Sign in to YouTube Music"
+          >
+            <User className="w-3.5 h-3.5 text-[#a09d97]" />
+            <span>Sign in</span>
+          </button>
         )}
-      </button>
+      </div>
     </header>
   );
 }

@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
+  AccountProfile,
   AlbumDetail,
   AppSettings,
   ArtistDetail,
@@ -21,6 +22,7 @@ import type {
   SearchSuggestionsData,
   Track,
   UpNextData,
+  YtmSyncResult,
 } from "../types/music";
 
 export const api = {
@@ -94,6 +96,15 @@ export const api = {
   saveSettings: (settings: AppSettings) => invoke<void>("save_settings", { settings }),
   saveQueueState: (queue: PersistedQueue) => invoke<void>("save_queue_state", { queue }),
   setTrayTooltip: (tooltip: string) => invoke<void>("set_tray_tooltip", { tooltip }),
+
+  openYtmLoginWindow: () => invoke<void>("open_ytm_login_window"),
+  completeYtmLoginFromWindow: () =>
+    invoke<AccountProfile>("complete_ytm_login_from_window"),
+  loginYtmWithCookie: (cookie: string, authUser = "0") =>
+    invoke<AccountProfile>("login_ytm_with_cookie", { cookie, authUser }),
+  logoutYtm: () => invoke<void>("logout_ytm"),
+  getYtmAccount: () => invoke<AccountProfile | null>("get_ytm_account"),
+  syncYtmLibrary: () => invoke<YtmSyncResult>("sync_ytm_library"),
 };
 
 export function proxyImageUrl(serverPort: number, serverToken: string, url: string): string {

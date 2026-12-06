@@ -5,6 +5,7 @@ import { DualDeckAudioEngine } from "./audio/AudioEngine";
 import { applyTonalPalette, extractTonalPalette } from "./utils/colorExtract";
 import {
   DEFAULT_SETTINGS,
+  type AccountProfile,
   type AlbumDetail,
   type AppRoute,
   type AppSettings,
@@ -21,6 +22,7 @@ import {
   type ResolvedStreamInfo,
   type SearchPageData,
   type Track,
+  type YtmSyncResult,
 } from "./types/music";
 import { Sidebar } from "./components/Sidebar";
 import { TopBar } from "./components/TopBar";
@@ -36,6 +38,7 @@ import { PlayerBar } from "./components/PlayerBar";
 import { AudioStudioPanel, QueuePanel } from "./components/RightPanels";
 import { NowPlayingStage } from "./components/NowPlayingStage";
 import { AboutModal } from "./components/AboutModal";
+import { AccountModal } from "./components/AccountModal";
 
 interface ToastMessage {
   id: number;
@@ -102,6 +105,10 @@ export default function App() {
   // Lyrics, Drawers & Modals
   const [lyricsOpen, setLyricsOpen] = useState(false);
   const [aboutOpen, setAboutOpen] = useState(false);
+  const [accountOpen, setAccountOpen] = useState(false);
+  const [account, setAccount] = useState<AccountProfile | null>(null);
+  const [ytmSyncData, setYtmSyncData] = useState<YtmSyncResult | null>(null);
+  const [ytmSyncing, setYtmSyncing] = useState(false);
   const [rightPanel, setRightPanel] = useState<"none" | "queue" | "studio">("none");
   const [featuredPlaylist, setFeaturedPlaylist] = useState<LocalPlaylistDetail | null>(null);
   const [lyrics, setLyrics] = useState<LyricsData | null>(null);
@@ -658,6 +665,7 @@ export default function App() {
         setLikedIds(new Set(boot.likedIds));
         setCachedIds(new Set(boot.cachedIds));
         setPinnedIds(new Set(boot.pinnedIds));
+        setAccount(boot.account ?? null);
 
         if (boot.savedQueue && boot.savedQueue.tracks.length > 0) {
           const idx = Math.max(
@@ -797,7 +805,8 @@ export default function App() {
       }
 
       if (e.key === "Escape") {
-        if (aboutOpen) setAboutOpen(false);
+        if (accountOpen) setAccountOpen(false);
+        else if (aboutOpen) setAboutOpen(false);
         else if (lyricsOpen) setLyricsOpen(false);
         else if (rightPanel !== "none") setRightPanel("none");
         return;
@@ -827,12 +836,40 @@ export default function App() {
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [aboutOpen, lyricsOpen, rightPanel, currentTrack]);
+  }, [accountOpen, aboutOpen, lyricsOpen, rightPanel, currentTrack]);
 
-  // Listen to Windows System Tray media menu & window visibility sleep events
+  const handleSyncYtmLibrary = useCallback(async () => {
+    setYtmSyncing(true);
+    try {
+      const res = await api.syncYtmLibrary();
+      setYtmSyncData(res);
+      const liked = await api.getLikedTracks();
+      setLikedTracks(liked);
+      setLikedIds(new Set(liked.map((t) => t.videoId)));
+      void loadHome();
+      pushToast(
+        `Synced ${res.likedSynced} liked songs & ${res.playlistsFound} playlists`,
+        "success"
+      );
+    } catch (err) {
+      pushToast(`YouTube Music sync failed: ${String(err)}`, "error");
+    } finally {
+      setYtmSyncing(false);
+    }
+  }, [loadHome, pushToast]);
+
+  // Populate YouTube Music playlists/albums lazily when opening Account modal after restart
+  useEffect(() => {
+    if (accountOpen && account && !ytmSyncData && !ytmSyncing) {
+      void handleSyncYtmLibrary();
+    }
+  }, [accountOpen, account, ytmSyncData, ytmSyncing, handleSyncYtmLibrary]);
+
+  // Listen to Windows System Tray media menu, visibility sleep, and YTM auth events
   useEffect(() => {
     let unlistenMedia: (() => void) | undefined;
     let unlistenVis: (() => void) | undefined;
+    let unlistenAuth: (() => void) | undefined;
     void listen<string>("tray-media", (event) => {
       if (event.payload === "toggle") {
         void handleTogglePlayRef.current();
@@ -851,12 +888,29 @@ export default function App() {
       unlistenVis = fn;
     });
 
+    void listen<AccountProfile | null>("ytm-auth-changed", (event) => {
+      const next = event.payload ?? null;
+      setAccount(next);
+      if (next) {
+        pushToast(`Signed in as ${next.name}`, "success");
+        void loadHome();
+        void handleSyncYtmLibrary();
+      } else {
+        setYtmSyncData(null);
+        pushToast("Signed out of YouTube Music", "info");
+        void loadHome();
+      }
+    }).then((fn) => {
+      unlistenAuth = fn;
+    });
+
     return () => {
       if (unlistenMedia) unlistenMedia();
       if (unlistenVis) unlistenVis();
+      if (unlistenAuth) unlistenAuth();
       document.documentElement.classList.remove("velune-hidden");
     };
-  }, []);
+  }, [loadHome, handleSyncYtmLibrary, pushToast]);
 
   // Keep System Tray hover tooltip synced with active track
   useEffect(() => {
@@ -1078,6 +1132,9 @@ export default function App() {
           canGoForward={navPos < navStack.length - 1}
           eqEnabled={settings.eqEnabled}
           studioOpen={rightPanel === "studio"}
+          account={account}
+          serverPort={serverPort}
+          serverToken={serverToken}
           onBack={() => setNavPos((p) => Math.max(0, p - 1))}
           onForward={() => setNavPos((p) => Math.min(navStack.length - 1, p + 1))}
           onSubmitSearch={(q) =>
@@ -1090,6 +1147,7 @@ export default function App() {
           onToggleStudio={() =>
             setRightPanel((p) => (p === "studio" ? "none" : "studio"))
           }
+          onOpenAccount={() => setAccountOpen(true)}
           onPlayTrack={(t) => handlePlayTrack(t)}
           onOpenAlbum={(browseId) => navigate({ view: "album", browseId })}
           onOpenArtist={(browseId) => navigate({ view: "artist", browseId })}
@@ -1412,6 +1470,24 @@ export default function App() {
 
       {/* About & Upstream Credits Sheet */}
       <AboutModal open={aboutOpen} onClose={() => setAboutOpen(false)} />
+
+      {/* YouTube Music Account & Sync Sheet */}
+      <AccountModal
+        open={accountOpen}
+        account={account}
+        serverPort={serverPort}
+        serverToken={serverToken}
+        syncData={ytmSyncData}
+        syncing={ytmSyncing}
+        onClose={() => setAccountOpen(false)}
+        onSyncNow={handleSyncYtmLibrary}
+        onSignedOut={() => {
+          setAccount(null);
+          setYtmSyncData(null);
+        }}
+        onOpenPlaylist={(browseId) => navigate({ view: "playlist", browseId })}
+        onOpenAlbum={(browseId) => navigate({ view: "album", browseId })}
+      />
 
       {/* Minimal Toasts */}
       {toasts.length > 0 && (

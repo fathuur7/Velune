@@ -234,6 +234,22 @@ export interface PersistedQueue {
   repeat: RepeatMode;
 }
 
+export interface AccountProfile {
+  name: string;
+  handle: string | null;
+  email: string | null;
+  avatarUrl: string | null;
+  channelId: string | null;
+}
+
+export interface YtmSyncResult {
+  likedSynced: number;
+  playlistsFound: number;
+  albumsFound: number;
+  accountPlaylists: BrowseItem[];
+  savedAlbums: BrowseItem[];
+}
+
 export interface BackendBootstrap {
   serverPort: number;
   serverToken: string;
@@ -244,6 +260,7 @@ export interface BackendBootstrap {
   likedIds: string[];
   cachedIds: string[];
   pinnedIds: string[];
+  account: AccountProfile | null;
 }
 
 export type RepeatMode = "off" | "all" | "one";

@@ -1,3 +1,4 @@
+mod auth;
 mod cache_server;
 mod db;
 mod http_client;
@@ -6,6 +7,7 @@ mod lyrics;
 mod models;
 mod stream_resolver;
 
+use crate::auth::{clear_session, extract_sapisid, load_session, normalize_cookie_header, save_session, StoredAuthSession};
 use crate::cache_server::{
     download_and_pin_track, generate_session_token, prepare_track_stream, prepare_track_video,
     start_media_server, MediaServerState,
@@ -15,26 +17,35 @@ use crate::http_client::build_http_client;
 use crate::innertube::InnerTubeClient;
 use crate::lyrics::LyricsService;
 use crate::models::{
-    AlbumDetail, AppSettings, ArtistDetail, BackendBootstrap, CacheSummary, CachedTrackInfo,
-    HistoryEntry, HomePageData, ListeningStats, LocalPlaylist, LocalPlaylistDetail, LyricsData,
-    PersistedQueue, PlaylistContinuationData, PlaylistDetail, ResolvedStreamInfo,
-    ResolvedVideoInfo, SearchPageData, SearchSuggestionsData, Track, UpNextData,
+    AccountProfile, AlbumDetail, AppSettings, ArtistDetail, BackendBootstrap, CacheSummary,
+    CachedTrackInfo, HistoryEntry, HomePageData, ListeningStats, LocalPlaylist,
+    LocalPlaylistDetail, LyricsData, PersistedQueue, PlaylistContinuationData, PlaylistDetail,
+    ResolvedStreamInfo, ResolvedVideoInfo, SearchPageData, SearchSuggestionsData, Track,
+    UpNextData, YtmSyncResult,
 };
 use crate::stream_resolver::StreamResolver;
-use std::collections::HashSet;
+use chrono::Utc;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use tauri::menu::{MenuBuilder, MenuItemBuilder};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
-use tokio::sync::Mutex;
+use tauri::{
+    AppHandle, Emitter, Manager, State, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
+    WindowEvent,
+};
+use tokio::sync::{Mutex, RwLock};
 use tracing::{error, info, warn};
 use tracing_appender::non_blocking::WorkerGuard;
 use tracing_appender::rolling::Rotation;
 use tracing_subscriber::EnvFilter;
 
 const TRAY_ID: &str = "velune-tray";
+const YTM_LOGIN_WINDOW_LABEL: &str = "ytm-login";
+const YTM_LOGIN_URL: &str = "https://accounts.google.com/ServiceLogin?service=youtube&uilel=3&passive=true&continue=https%3A%2F%2Fmusic.youtube.com%2F&hl=en";
+const YTM_COOKIE_ORIGIN: &str = "https://music.youtube.com/";
+const YTM_LOGIN_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36";
 
 pub struct AppState {
     pub innertube: InnerTubeClient,
@@ -42,6 +53,8 @@ pub struct AppState {
     pub lyrics: LyricsService,
     pub media_state: MediaServerState,
     pub media_port: u16,
+    pub data_dir: PathBuf,
+    pub account: Arc<RwLock<Option<AccountProfile>>>,
     pub is_quitting: Arc<AtomicBool>,
 }
 
@@ -143,6 +156,7 @@ async fn get_bootstrap(state: State<'_, AppState>) -> Result<BackendBootstrap, S
     let liked_ids = state.db.get_liked_ids().map_err(|e| e.to_string())?;
     let (cached_ids, pinned_ids) = state.db.get_cached_ids().map_err(|e| e.to_string())?;
     let yt_dlp_path = state.media_state.resolver.yt_dlp_path_string();
+    let account = state.account.read().await.clone();
 
     Ok(BackendBootstrap {
         server_port: state.media_port,
@@ -154,6 +168,7 @@ async fn get_bootstrap(state: State<'_, AppState>) -> Result<BackendBootstrap, S
         liked_ids,
         cached_ids,
         pinned_ids,
+        account,
     })
 }
 
@@ -409,7 +424,232 @@ async fn get_lyrics(
 
 #[tauri::command]
 async fn toggle_like(state: State<'_, AppState>, track: Track) -> Result<bool, String> {
-    state.db.toggle_like(&track).map_err(|e| e.to_string())
+    let liked = state.db.toggle_like(&track).map_err(|e| e.to_string())?;
+    if state.innertube.is_authenticated().await {
+        let innertube = state.innertube.clone();
+        let vid = track.video_id.clone();
+        tokio::spawn(async move {
+            if let Err(err) = innertube.set_like_status(&vid, liked).await {
+                warn!("Failed syncing like status ({liked}) for {vid} to YouTube Music: {err}");
+            }
+        });
+    }
+    Ok(liked)
+}
+
+fn session_file_path(data_dir: &Path) -> PathBuf {
+    data_dir.join("ytm_session.bin")
+}
+
+/// Reads all cookies for `https://music.youtube.com/` from a WebView window on a dedicated
+/// blocking thread so Windows WebView2 never deadlocks the UI thread.
+async fn read_ytm_cookie_header_from_window(win: WebviewWindow) -> Result<(String, String), String> {
+    tokio::task::spawn_blocking(move || {
+        let current_url = win
+            .url()
+            .map(|u| u.to_string())
+            .unwrap_or_default();
+        let ytm_url = Url::parse(YTM_COOKIE_ORIGIN).map_err(|e| e.to_string())?;
+        let cookies = win
+            .cookies_for_url(ytm_url)
+            .map_err(|e| format!("failed reading WebView cookies: {e}"))?;
+
+        let mut dedup: HashMap<String, String> = HashMap::new();
+        for c in cookies {
+            dedup.insert(c.name().to_string(), c.value().to_string());
+        }
+        let header = dedup
+            .into_iter()
+            .map(|(k, v)| format!("{k}={v}"))
+            .collect::<Vec<_>>()
+            .join("; ");
+        Ok((current_url, header))
+    })
+    .await
+    .map_err(|e| format!("cookie capture task failed: {e}"))?
+}
+
+async fn apply_verified_ytm_session(
+    app: &AppHandle,
+    state: &AppState,
+    raw_cookie: &str,
+    auth_user: &str,
+) -> Result<AccountProfile, String> {
+    let norm_cookie = normalize_cookie_header(raw_cookie);
+    let au = if auth_user.trim().is_empty() {
+        "0"
+    } else {
+        auth_user.trim()
+    };
+    let profile = state
+        .innertube
+        .verify_account_cookie(&norm_cookie, au)
+        .await
+        .map_err(|e| e.to_string())?;
+
+    let stored = StoredAuthSession {
+        cookie: norm_cookie.clone(),
+        auth_user: au.to_string(),
+        profile: profile.clone(),
+        saved_at: Utc::now().timestamp(),
+    };
+    save_session(&session_file_path(&state.data_dir), &stored)?;
+    state.innertube.set_auth_cookie(Some((&norm_cookie, au))).await;
+    *state.account.write().await = Some(profile.clone());
+
+    let _ = app.emit("ytm-auth-changed", Some(profile.clone()));
+    info!("Signed in to YouTube Music account: {}", profile.name);
+    Ok(profile)
+}
+
+#[tauri::command]
+async fn open_ytm_login_window(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    if let Some(existing) = app.get_webview_window(YTM_LOGIN_WINDOW_LABEL) {
+        let _ = existing.unminimize();
+        let _ = existing.show();
+        let _ = existing.set_focus();
+        return Ok(());
+    }
+
+    let login_url = Url::parse(YTM_LOGIN_URL).map_err(|e| e.to_string())?;
+    let profile_dir = state.data_dir.join("ytm_login_webview");
+    let _ = std::fs::create_dir_all(&profile_dir);
+
+    WebviewWindowBuilder::new(&app, YTM_LOGIN_WINDOW_LABEL, WebviewUrl::External(login_url))
+        .title("Sign in to YouTube Music — Velune")
+        .inner_size(520.0, 720.0)
+        .min_inner_size(420.0, 560.0)
+        .resizable(true)
+        .center()
+        .user_agent(YTM_LOGIN_UA)
+        .data_directory(profile_dir)
+        .build()
+        .map_err(|e| format!("Failed opening login window: {e}"))?;
+
+    // Background watcher: polls safely off the UI thread until user finishes Google Sign-In
+    // and lands on music.youtube.com, then captures & verifies cookies automatically.
+    let app_handle = app.clone();
+    tokio::spawn(async move {
+        let mut last_cookie_len = 0usize;
+        for _ in 0..500 {
+            tokio::time::sleep(std::time::Duration::from_millis(1200)).await;
+            let Some(win) = app_handle.get_webview_window(YTM_LOGIN_WINDOW_LABEL) else {
+                return;
+            };
+            let Ok((cur_url, cookie_header)) = read_ytm_cookie_header_from_window(win.clone()).await else {
+                continue;
+            };
+            let on_ytm = cur_url.starts_with("https://music.youtube.com");
+            if !on_ytm || extract_sapisid(&cookie_header).is_none() {
+                continue;
+            }
+            if cookie_header.len() == last_cookie_len {
+                continue;
+            }
+            last_cookie_len = cookie_header.len();
+
+            let state = app_handle.state::<AppState>();
+            match apply_verified_ytm_session(&app_handle, &state, &cookie_header, "0").await {
+                Ok(_) => {
+                    let _ = win.close();
+                    return;
+                }
+                Err(err) => {
+                    warn!("Auto-capture YTM login not ready yet: {err}");
+                }
+            }
+        }
+    });
+
+    Ok(())
+}
+
+#[tauri::command]
+async fn complete_ytm_login_from_window(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<AccountProfile, String> {
+    let Some(win) = app.get_webview_window(YTM_LOGIN_WINDOW_LABEL) else {
+        return Err("Login window is not open. Click 'Sign in with Google' first.".to_string());
+    };
+    let (_cur_url, cookie_header) = read_ytm_cookie_header_from_window(win.clone()).await?;
+    let profile = apply_verified_ytm_session(&app, &state, &cookie_header, "0").await?;
+    let _ = win.close();
+    Ok(profile)
+}
+
+#[tauri::command]
+async fn login_ytm_with_cookie(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    cookie: String,
+    auth_user: Option<String>,
+) -> Result<AccountProfile, String> {
+    let au = auth_user.unwrap_or_else(|| "0".to_string());
+    let profile = apply_verified_ytm_session(&app, &state, &cookie, &au).await?;
+    if let Some(win) = app.get_webview_window(YTM_LOGIN_WINDOW_LABEL) {
+        let _ = win.close();
+    }
+    Ok(profile)
+}
+
+#[tauri::command]
+async fn logout_ytm(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    state.innertube.set_auth_cookie(None).await;
+    *state.account.write().await = None;
+    clear_session(&session_file_path(&state.data_dir));
+
+    if let Some(win) = app.get_webview_window(YTM_LOGIN_WINDOW_LABEL) {
+        let _ = win.clear_all_browsing_data();
+        let _ = win.close();
+    }
+    let _ = std::fs::remove_dir_all(state.data_dir.join("ytm_login_webview"));
+    let _ = app.emit("ytm-auth-changed", Option::<AccountProfile>::None);
+    info!("Signed out of YouTube Music account");
+    Ok(())
+}
+
+#[tauri::command]
+async fn get_ytm_account(state: State<'_, AppState>) -> Result<Option<AccountProfile>, String> {
+    Ok(state.account.read().await.clone())
+}
+
+#[tauri::command]
+async fn sync_ytm_library(state: State<'_, AppState>) -> Result<YtmSyncResult, String> {
+    if !state.innertube.is_authenticated().await {
+        return Err("Not signed in to YouTube Music".to_string());
+    }
+
+    let (liked_res, playlists_res, albums_res) = tokio::join!(
+        state.innertube.get_ytm_liked_tracks(3),
+        state.innertube.get_ytm_library_playlists(),
+        state.innertube.get_ytm_saved_albums()
+    );
+
+    let liked_tracks = liked_res.unwrap_or_else(|e| {
+        warn!("sync_ytm_library liked tracks fetch failed: {e}");
+        Vec::new()
+    });
+    let account_playlists = playlists_res.unwrap_or_else(|e| {
+        warn!("sync_ytm_library playlists fetch failed: {e}");
+        Vec::new()
+    });
+    let saved_albums = albums_res.unwrap_or_else(|e| {
+        warn!("sync_ytm_library saved albums fetch failed: {e}");
+        Vec::new()
+    });
+
+    if !liked_tracks.is_empty() {
+        let _ = state.db.upsert_liked_tracks_bulk(&liked_tracks);
+    }
+
+    Ok(YtmSyncResult {
+        liked_synced: liked_tracks.len(),
+        playlists_found: account_playlists.len(),
+        albums_found: saved_albums.len(),
+        account_playlists,
+        saved_albums,
+    })
 }
 
 #[tauri::command]
@@ -564,6 +804,23 @@ pub fn run() {
 
     let http = build_http_client();
     let innertube = InnerTubeClient::new(http.clone());
+
+    // Restore DPAPI-encrypted YouTube Music session on startup if available
+    let restored_account = match load_session(&session_file_path(&data_dir)) {
+        Ok(Some(stored)) => {
+            tauri::async_runtime::block_on(
+                innertube.set_auth_cookie(Some((&stored.cookie, &stored.auth_user))),
+            );
+            info!("Restored YouTube Music session for {}", stored.profile.name);
+            Some(stored.profile)
+        }
+        Ok(None) => None,
+        Err(err) => {
+            warn!("Could not restore saved YouTube Music session: {err}");
+            None
+        }
+    };
+
     let resolver = StreamResolver::new(innertube.clone(), http.clone());
     let lyrics = LyricsService::new(http.clone(), innertube.clone(), db.clone());
     let session_token = generate_session_token();
@@ -597,6 +854,8 @@ pub fn run() {
         lyrics,
         media_state,
         media_port,
+        data_dir: data_dir.clone(),
+        account: Arc::new(RwLock::new(restored_account)),
         is_quitting: is_quitting.clone(),
     };
 
@@ -664,29 +923,34 @@ pub fn run() {
             tray_builder.build(app)?;
             Ok(())
         })
-        .on_window_event(|window, event| match event {
-            WindowEvent::CloseRequested { api, .. } => {
-                let state = window.state::<AppState>();
-                if state.is_quitting.load(Ordering::SeqCst) {
-                    return;
-                }
-                let keep_in_tray = state
-                    .db
-                    .load_settings()
-                    .map(|s| s.minimize_to_tray)
-                    .unwrap_or(true);
-                if keep_in_tray {
-                    api.prevent_close();
-                    let _ = window.hide();
-                    let _ = window.app_handle().emit("window-visibility", false);
-                }
+        .on_window_event(|window, event| {
+            if window.label() != "main" {
+                return;
             }
-            WindowEvent::Resized(size) => {
-                let visible =
-                    size.width > 0 && size.height > 0 && window.is_visible().unwrap_or(true);
-                let _ = window.app_handle().emit("window-visibility", visible);
+            match event {
+                WindowEvent::CloseRequested { api, .. } => {
+                    let state = window.state::<AppState>();
+                    if state.is_quitting.load(Ordering::SeqCst) {
+                        return;
+                    }
+                    let keep_in_tray = state
+                        .db
+                        .load_settings()
+                        .map(|s| s.minimize_to_tray)
+                        .unwrap_or(true);
+                    if keep_in_tray {
+                        api.prevent_close();
+                        let _ = window.hide();
+                        let _ = window.app_handle().emit("window-visibility", false);
+                    }
+                }
+                WindowEvent::Resized(size) => {
+                    let visible =
+                        size.width > 0 && size.height > 0 && window.is_visible().unwrap_or(true);
+                    let _ = window.app_handle().emit("window-visibility", visible);
+                }
+                _ => {}
             }
-            _ => {}
         })
         .invoke_handler(tauri::generate_handler![
             get_bootstrap,
@@ -724,6 +988,12 @@ pub fn run() {
             save_settings,
             save_queue_state,
             set_tray_tooltip,
+            open_ytm_login_window,
+            complete_ytm_login_from_window,
+            login_ytm_with_cookie,
+            logout_ytm,
+            get_ytm_account,
+            sync_ytm_library,
         ]);
 
     if let Err(err) = builder.run(tauri::generate_context!()) {

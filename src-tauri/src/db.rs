@@ -232,6 +232,28 @@ impl Database {
         }
     }
 
+    pub fn upsert_liked_tracks_bulk(&self, tracks: &[Track]) -> Result<usize, DbError> {
+        let mut conn = self.lock()?;
+        let tx = conn.transaction()?;
+        let base_ts = Utc::now().timestamp();
+        let mut inserted = 0usize;
+        for (idx, track) in tracks.iter().enumerate() {
+            if track.video_id.is_empty() {
+                continue;
+            }
+            Self::upsert_track_conn(&tx, track)?;
+            // Preserve descending order matching YouTube Music's Liked Songs order
+            let liked_at = base_ts.saturating_sub(idx as i64);
+            let rows = tx.execute(
+                "INSERT OR IGNORE INTO liked_songs (video_id, liked_at) VALUES (?1, ?2)",
+                params![track.video_id, liked_at],
+            )?;
+            inserted += rows;
+        }
+        tx.commit()?;
+        Ok(inserted)
+    }
+
     pub fn get_liked_ids(&self) -> Result<Vec<String>, DbError> {
         let conn = self.lock()?;
         let mut stmt = conn.prepare("SELECT video_id FROM liked_songs ORDER BY liked_at DESC")?;
