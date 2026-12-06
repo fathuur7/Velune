@@ -23,6 +23,7 @@ import {
   Maximize2,
   Minimize2,
   X,
+  Languages,
 } from "lucide-react";
 import type {
   LyricsData,
@@ -52,6 +53,7 @@ interface NowPlayingStageProps {
   lyricsLoading: boolean;
   preferredProvider: string;
   offsetMs: number;
+  showRomanized: boolean;
   isLiked: boolean;
   isPinned: boolean;
   isDownloading: boolean;
@@ -70,6 +72,8 @@ interface NowPlayingStageProps {
   onOpenStudio: () => void;
   onChangeProvider: (provider: string) => void;
   onChangeOffsetMs: (offsetMs: number) => void;
+  onToggleRomanized: () => void;
+  onVideoResolved?: (videoId: string | null) => void;
   onOpenArtist: (browseId: string) => void;
   onOpenAlbum: (browseId: string) => void;
 }
@@ -112,6 +116,7 @@ export function NowPlayingStage({
   lyricsLoading,
   preferredProvider,
   offsetMs,
+  showRomanized,
   isLiked,
   isPinned,
   isDownloading,
@@ -130,6 +135,8 @@ export function NowPlayingStage({
   onOpenStudio,
   onChangeProvider,
   onChangeOffsetMs,
+  onToggleRomanized,
+  onVideoResolved,
   onOpenArtist,
   onOpenAlbum,
 }: NowPlayingStageProps) {
@@ -184,6 +191,7 @@ export function NowPlayingStage({
       setVideoLoading(false);
       setVideoError(null);
       setVideoReady(false);
+      onVideoResolved?.(null);
       return;
     }
 
@@ -198,6 +206,7 @@ export function NowPlayingStage({
       .then((info) => {
         if (!cancelled) {
           setVideoInfo(info);
+          onVideoResolved?.(info.videoId);
         }
       })
       .catch((err) => {
@@ -357,6 +366,7 @@ export function NowPlayingStage({
 
   const isVideoMode = mediaMode === "video";
   const showLyricsPane = !(isVideoMode && theaterMode);
+  const hasRomanizedLines = Boolean(lyrics?.lines.some((l) => Boolean(l.romanized)));
 
   const handleVideoSeekSync = (sec: number) => {
     onSeek(sec);
@@ -879,39 +889,57 @@ export function NowPlayingStage({
                 ))}
               </div>
 
-              {lyrics?.synced && (
-                <div className="flex items-center gap-1 bg-black/20 px-2.5 py-1 rounded-full text-xs font-num text-white/75">
+              <div className="flex items-center gap-2">
+                {hasRomanizedLines && (
                   <button
                     type="button"
-                    onClick={() => onChangeOffsetMs(offsetMs - 250)}
-                    className="p-0.5 hover:text-white"
-                    title="Delay lyrics -250ms"
+                    onClick={onToggleRomanized}
+                    className={`pressable inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium border transition-colors ${
+                      showRomanized
+                        ? "bg-white/20 text-white border-white/20"
+                        : "bg-black/20 text-white/60 hover:text-white border-white/[0.06]"
+                    }`}
+                    title="Toggle offline Hangul / Kana romanization"
                   >
-                    <Minus className="w-3.5 h-3.5" />
+                    <Languages className="w-3.5 h-3.5" />
+                    <span>Rom</span>
                   </button>
-                  <span className="px-1.5 min-w-[52px] text-center">
-                    {offsetMs >= 0 ? `+${offsetMs}ms` : `${offsetMs}ms`}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => onChangeOffsetMs(offsetMs + 250)}
-                    className="p-0.5 hover:text-white"
-                    title="Advance lyrics +250ms"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                  </button>
-                  {offsetMs !== 0 && (
+                )}
+
+                {lyrics?.synced && (
+                  <div className="flex items-center gap-1 bg-black/20 px-2.5 py-1 rounded-full text-xs font-num text-white/75">
                     <button
                       type="button"
-                      onClick={() => onChangeOffsetMs(0)}
+                      onClick={() => onChangeOffsetMs(offsetMs - 250)}
                       className="p-0.5 hover:text-white"
-                      title="Reset offset"
+                      title="Delay lyrics -250ms"
                     >
-                      <RotateCcw className="w-3 h-3" />
+                      <Minus className="w-3.5 h-3.5" />
                     </button>
-                  )}
-                </div>
-              )}
+                    <span className="px-1.5 min-w-[52px] text-center">
+                      {offsetMs >= 0 ? `+${offsetMs}ms` : `${offsetMs}ms`}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => onChangeOffsetMs(offsetMs + 250)}
+                      className="p-0.5 hover:text-white"
+                      title="Advance lyrics +250ms"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                    </button>
+                    {offsetMs !== 0 && (
+                      <button
+                        type="button"
+                        onClick={() => onChangeOffsetMs(0)}
+                        className="p-0.5 hover:text-white"
+                        title="Reset offset"
+                      >
+                        <RotateCcw className="w-3 h-3" />
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
             </div>
 
             {/* Masked scroll area so lyrics fade naturally at top & bottom */}
@@ -993,6 +1021,18 @@ export function NowPlayingStage({
                           </span>
                         ) : (
                           <span>{line.text || "•••"}</span>
+                        )}
+                        {showRomanized && line.romanized && (
+                          <span
+                            className={`block mt-1 font-sans font-normal tracking-normal transition-opacity duration-300 ${
+                              isActive
+                                ? "text-[14.5px] xl:text-[15.5px] text-white/75"
+                                : "text-[12.5px] text-white/35"
+                            }`}
+                            style={{ textShadow: "none" }}
+                          >
+                            {line.romanized}
+                          </span>
                         )}
                       </button>
                     );

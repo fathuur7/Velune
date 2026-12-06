@@ -14,13 +14,19 @@ import {
   Info,
 } from "lucide-react";
 import type { AppRoute, LocalPlaylist } from "../types/music";
+import type { DualDeckAudioEngine } from "../audio/AudioEngine";
 import { VeluneMark } from "./CustomControls";
+import { PixelCompanion } from "./PixelCompanion";
 
 interface SidebarProps {
   route: AppRoute;
   playlists: LocalPlaylist[];
   likedCount: number;
   cachedCount: number;
+  engine: DualDeckAudioEngine | null;
+  isPlaying: boolean;
+  trackTitle?: string | null;
+  showPixelCompanion: boolean;
   onNavigate: (route: AppRoute) => void;
   onCreatePlaylist: (name: string) => Promise<void>;
   onOpenAbout: () => void;
@@ -31,6 +37,10 @@ export function Sidebar({
   playlists,
   likedCount,
   cachedCount,
+  engine,
+  isPlaying,
+  trackTitle,
+  showPixelCompanion,
   onNavigate,
   onCreatePlaylist,
   onOpenAbout,
@@ -257,6 +267,11 @@ export function Sidebar({
           })
         )}
       </div>
+
+      {/* Signature Desktop 2D Pixel Art Companion */}
+      {showPixelCompanion && (
+        <PixelCompanion engine={engine} isPlaying={isPlaying} trackTitle={trackTitle} />
+      )}
 
       {/* Quiet pinned About & Credits footer */}
       <div className="px-3 py-3 border-t border-white/[0.055]">

@@ -30,10 +30,13 @@
 | **YouTube Music Account Login & Sync** | Optional 100% client-side sign-in (no external server) via an isolated Tauri v2 WebView window or Paste Cookie fallback — encrypted locally with **Windows DPAPI** for Personalized Home, 2-way Liked Songs sync, and your YouTube Music Playlists & Saved Albums. |
 | **Background Playback & System Tray** | Closing the window keeps playback running quietly in the System Tray, with full OS media controls (`SMTC` on Windows / `MPRIS` on Linux) and single-instance focus restore. |
 | **Song & Official Music Video Mode** | Toggle between album artwork and synced 720p official Music Videos inside Now Playing — including automatic Art Track → Official MV matching, drift-corrected sync, Theater mode, and unthrottled 2 MB chunked streaming. |
-| **Word-Synced Karaoke Lyrics** | Multi-provider synced lyrics powered by **BetterLyrics** (word-level TTML), **LRCLIB** (LRC / Enhanced LRC), and **YouTube Music**, complete with click-to-seek, timing offset controls, and local SQLite caching. |
+| **Word-Synced Karaoke Lyrics & Offline Romanization** | Multi-provider synced lyrics powered by **BetterLyrics** (word-level TTML), **LRCLIB** (LRC / Enhanced LRC), and **YouTube Music**, complete with click-to-seek, timing offset controls, local SQLite caching, and built-in **offline Korean Hangul & Japanese Kana romanization** (`Rom` toggle). |
+| **Floating Mini Player & 2D Pixel Companion** | Always-on-top borderless **Floating Mini Player** (`368×132`) with live synced lyrics and controls, plus a beat-reactive **2D Pixel Art Desktop Companion** (*Lo-Fi Cat DJ* & *Retro Cassette Deck*) in the sidebar that dances to live audio energy and pauses at 0% CPU in the System Tray. |
+| **SponsorBlock (`music_offtopic`)** | Automatically skips silent cinematic intros, skits, and non-music outros in Official Music Videos using SponsorBlock segments cached locally in SQLite. |
+| **Discord Rich Presence & Global Hotkeys** | Pure-Rust local Discord IPC client (zero external servers) showing active track/artist/cover/timestamps, paired with system-wide **Global Media Hotkeys** (`Ctrl+Alt+Space / Left / Right / L / M`) and a rate-limit-free GitHub Releases update checker. |
 | **Offline Downloads & Auto Audio Cache** | Pin favorite tracks for offline playback and cache played songs automatically to local disk with configurable storage limits and LRU eviction. |
-| **Built-in Audio Studio** | Dual-deck Web Audio engine with standby next-track preloading, equal-power crossfade, 10-band graphic EQ (auto-bypassed when off), EBU R128 loudness normalization, playback speed with pitch preservation, and live spectrum visualizer. |
-| **Local Library & Listening Stats** | Liked Songs, custom Local Playlists, Play History, Listening Stats, and persisted Queue & playback position stored locally in SQLite. |
+| **Built-in Audio Studio, Sleep Timer & Output Picker** | Dual-deck Web Audio engine with standby next-track preloading, equal-power crossfade, 10-band graphic EQ (auto-bypassed when off), EBU R128 loudness normalization, playback speed with pitch preservation, **Sleep Timer** (with smooth 8s fade-out or End of Track), OS **Audio Output Device Picker** (`setSinkId`), and live spectrum visualizer. |
+| **Local Library, Drag-and-Drop Queue & Stats** | Liked Songs, drag-and-drop reorderable Up Next Queue and Local Playlists, Play History, Listening Stats, and persisted Queue & playback position stored locally in SQLite. |
 | **Lightweight Native Shell** | Native Rust backend (~13 MB private RAM, 0% idle CPU) paired with a zero-blur dark desktop UI that pauses canvas animations when minimized to tray. |
 
 ## Feature Previews
@@ -97,6 +100,10 @@ Community open-source builds are currently **unsigned** (no paid Authenticode ce
 | `E` | Toggle Audio Studio (10-band EQ, Crossfade, Speed) |
 | `M` | Mute / Unmute |
 | `Esc` | Close overlay or right drawer |
+| `Ctrl + Alt + Space` *(Global)* | Play / Pause from any app |
+| `Ctrl + Alt + Left` / `Right` *(Global)* | Previous / Next track from any app |
+| `Ctrl + Alt + L` *(Global)* | Like / Unlike current track from any app |
+| `Ctrl + Alt + M` *(Global)* | Toggle Floating Mini Player |
 
 ## Credits & Upstream Attribution
 
@@ -116,13 +123,16 @@ Full credit and appreciation go to the original authors and open-source projects
   - `innertube.rs`: Native Rust YouTube Music InnerTube client (`WEB_REMIX` for browsing/search/lyrics; `VISIONOS` / `ANDROID_VR` / `ANDROID_MUSIC` / `IOS_MUSIC` for `/player` audio & video streams with automatic `visitorData` bootstrap).
   - `stream_resolver.rs`: 2-tier audio & video resolver (direct InnerTube with multi-candidate official MV ranking → optional `yt-dlp` fallback).
   - `cache_server.rs`: Token-authenticated local `axum` media proxy (`127.0.0.1:<port>`) with release-hardened CORS (`localhost:1420` restricted to debug builds), 2 MB bounded upstream `Range` chunking for `/stream/{id}`, `/video/{id}`, and background downloads, orphan `.part` cleanup, and restricted album-art proxy.
-  - `lyrics.rs`: Pure-Rust TTML (`BetterLyrics`) and LRC / Enhanced LRC (`LRCLIB`) parsers plus explicit `YouTube Music` provider support.
-  - `db.rs`: Bundled SQLite (`rusqlite`) vault with schema migrations and LRU cache eviction.
-  - `lib.rs`: Single-instance guard (`tauri-plugin-single-instance`), System Tray background mode, window visibility events, daily rolling logs (`%LOCALAPPDATA%\velune-desktop\logs\`), panic hook, and fatal error dialogs.
+  - `lyrics.rs` + `romanize.rs`: Pure-Rust TTML (`BetterLyrics`), LRC / Enhanced LRC (`LRCLIB`), explicit `YouTube Music` lyrics, and 100% offline Korean Hangul / Japanese Kana romanizer.
+  - `discord_rpc.rs`: Pure-Rust local Discord IPC client (`\\.\pipe\discord-ipc-0..9` on Windows / Unix domain socket on macOS & Linux) with zero extra crates.
+  - `sponsorblock.rs`: SponsorBlock (`music_offtopic`) skip-segment fetcher backed by SQLite caching.
+  - `hotkeys.rs` & `updater.rs`: Dedicated 0% idle-CPU Win32 `RegisterHotKey` global media shortcut thread and redirect-based GitHub Releases update checker.
+  - `db.rs`: Bundled SQLite (`rusqlite`) vault with schema migrations, playlist reordering, SponsorBlock cache, and LRU audio cache eviction.
+  - `lib.rs`: Single-instance guard (`tauri-plugin-single-instance`), System Tray background mode, borderless always-on-top Floating Mini Player window (`mini-player`), window visibility events, daily rolling logs (`%LOCALAPPDATA%\velune-desktop\logs\`), panic hook, and fatal error dialogs.
 - **Desktop Frontend (`src/`)**:
   - Offline-bundled `Outfit`, `DM Sans`, and `JetBrains Mono` fonts (`@fontsource/*`).
-  - `audio/AudioEngine.ts` + `audio/usePlaybackTime.ts`: Decoupled dual-deck Web Audio engine with auto-suspend when paused and zero root re-renders per second during playback.
-  - `components/NowPlayingStage.tsx`: Fullscreen Now Playing stage with word-synced lyrics, drift-corrected **Song | Video** MV player, Theater mode, and Canvas2D wavy scrubber.
+  - `audio/AudioEngine.ts` + `audio/usePlaybackTime.ts`: Decoupled dual-deck Web Audio engine with auto-suspend when paused, Sleep Timer fade-out multiplier, OS output device switching (`setSinkId`), and zero root re-renders per second during playback.
+  - `components/NowPlayingStage.tsx`, `components/MiniPlayer.tsx`, `components/PixelCompanion.tsx`: Fullscreen Now Playing stage with word-synced + romanized lyrics, drift-corrected **Song | Video** MV player, Theater mode, Canvas2D wavy scrubber, compact Floating Mini Player, and beat-reactive 2D pixel-art desktop companion.
 
 ## Build From Source
 

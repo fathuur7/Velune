@@ -7,6 +7,7 @@ import type {
   BackendBootstrap,
   CachedTrackInfo,
   CacheSummary,
+  DiscordRpcStatus,
   HistoryEntry,
   HomePageData,
   ListeningStats,
@@ -20,7 +21,9 @@ import type {
   ResolvedVideoInfo,
   SearchPageData,
   SearchSuggestionsData,
+  SponsorSegment,
   Track,
+  UpdateCheckResult,
   UpNextData,
   YtmSyncResult,
 } from "../types/music";
@@ -88,6 +91,12 @@ export const api = {
     invoke<void>("add_track_to_playlist", { playlistId, track }),
   removeTrackFromPlaylist: (playlistId: string, videoId: string) =>
     invoke<void>("remove_track_from_playlist", { playlistId, videoId }),
+  reorderPlaylistTrack: (playlistId: string, fromIndex: number, toIndex: number) =>
+    invoke<LocalPlaylistDetail | null>("reorder_playlist_track", {
+      playlistId,
+      fromIndex,
+      toIndex,
+    }),
 
   recordPlay: (track: Track) => invoke<void>("record_play", { track }),
   getHistory: (limit = 100) => invoke<HistoryEntry[]>("get_history", { limit }),
@@ -96,6 +105,21 @@ export const api = {
   saveSettings: (settings: AppSettings) => invoke<void>("save_settings", { settings }),
   saveQueueState: (queue: PersistedQueue) => invoke<void>("save_queue_state", { queue }),
   setTrayTooltip: (tooltip: string) => invoke<void>("set_tray_tooltip", { tooltip }),
+
+  getSponsorSegments: (videoId: string) =>
+    invoke<SponsorSegment[]>("get_sponsor_segments", { videoId }),
+  updateDiscordPresence: (params: {
+    track: Track | null;
+    isPlaying: boolean;
+    positionSeconds: number;
+    durationSeconds: number;
+  }) => invoke<DiscordRpcStatus>("update_discord_presence", params),
+  getDiscordRpcStatus: () => invoke<DiscordRpcStatus>("get_discord_rpc_status"),
+  checkForUpdates: () => invoke<UpdateCheckResult>("check_for_updates"),
+  openExternalUrl: (url: string) => invoke<void>("open_external_url", { url }),
+  toggleMiniPlayer: () => invoke<boolean>("toggle_mini_player"),
+  isMiniPlayerOpen: () => invoke<boolean>("is_mini_player_open"),
+  focusMainWindow: () => invoke<void>("focus_main_window"),
 
   openYtmLoginWindow: () => invoke<void>("open_ytm_login_window"),
   completeYtmLoginFromWindow: () =>

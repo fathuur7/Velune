@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { listen } from "@tauri-apps/api/event";
+import { emit, listen } from "@tauri-apps/api/event";
 import { api, artistNames, proxyImageUrl } from "./api/tauri";
 import { DualDeckAudioEngine } from "./audio/AudioEngine";
 import { applyTonalPalette, extractTonalPalette } from "./utils/colorExtract";
@@ -11,17 +11,22 @@ import {
   type AppSettings,
   type ArtistDetail,
   type CacheSummary,
+  type DiscordRpcStatus,
   type HistoryEntry,
   type HomePageData,
   type ListeningStats,
   type LocalPlaylist,
   type LocalPlaylistDetail,
   type LyricsData,
+  type MiniPlayerPayload,
   type PlaylistDetail,
   type RepeatMode,
   type ResolvedStreamInfo,
   type SearchPageData,
+  type SleepTimerMode,
+  type SponsorSegment,
   type Track,
+  type UpdateCheckResult,
   type YtmSyncResult,
 } from "./types/music";
 import { Sidebar } from "./components/Sidebar";
@@ -116,6 +121,16 @@ export default function App() {
   const [lyricsBrowseId, setLyricsBrowseId] = useState<string | null>(null);
   const lyricsTrackIdRef = useRef<string | null>(null);
 
+  // Desktop power features: Sleep Timer, Mini Player, Discord RPC, SponsorBlock, Update Checker
+  const [sleepTimer, setSleepTimer] = useState<SleepTimerMode>({ kind: "off" });
+  const [sleepTimerLabel, setSleepTimerLabel] = useState<string | null>(null);
+  const [miniPlayerOpen, setMiniPlayerOpen] = useState(false);
+  const [discordStatus, setDiscordStatus] = useState<DiscordRpcStatus | null>(null);
+  const [discordSyncNonce, setDiscordSyncNonce] = useState(0);
+  const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
+  const [checkingUpdates, setCheckingUpdates] = useState(false);
+  const [resolvedMvVideoId, setResolvedMvVideoId] = useState<string | null>(null);
+
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const toastCounter = useRef(1);
 
@@ -137,10 +152,25 @@ export default function App() {
   const repeatRef = useRef(repeat);
   const shuffleRef = useRef(shuffle);
   const currentTimeRef = useRef(0);
+  const settingsRef = useRef(settings);
+  const sleepTimerRef = useRef(sleepTimer);
+  const miniPlayerOpenRef = useRef(miniPlayerOpen);
+  const lyricsRef = useRef(lyrics);
+  const likedIdsRef = useRef(likedIds);
+  const isPlayingRef = useRef(isPlaying);
+  const sponsorSegmentsRef = useRef<SponsorSegment[]>([]);
+  const skippedSponsorUuidsRef = useRef<Set<string>>(new Set());
+  const lastMiniEmitAtRef = useRef(0);
   queueRef.current = queue;
   queueIndexRef.current = queueIndex;
   repeatRef.current = repeat;
   shuffleRef.current = shuffle;
+  settingsRef.current = settings;
+  sleepTimerRef.current = sleepTimer;
+  miniPlayerOpenRef.current = miniPlayerOpen;
+  lyricsRef.current = lyrics;
+  likedIdsRef.current = likedIds;
+  isPlayingRef.current = isPlaying;
 
   const currentTrack = queueIndex >= 0 && queueIndex < queue.length ? queue[queueIndex] : null;
 
@@ -525,6 +555,53 @@ export default function App() {
     await startPlayingTrack(q[prevIdx], false);
   }, [startPlayingTrack]);
 
+  const broadcastMiniPlayerState = useCallback(() => {
+    const q = queueRef.current;
+    const idx = queueIndexRef.current;
+    const track = idx >= 0 && idx < q.length ? q[idx] : null;
+    const cur = currentTimeRef.current;
+    const dur = engineRef.current?.getDuration() || track?.durationSeconds || 0;
+    const lyr = lyricsRef.current;
+    let activeLyric: string | null = null;
+    let activeRomanized: string | null = null;
+
+    if (lyr && lyr.synced && lyr.lines.length > 0) {
+      const curMs = Math.max(0, Math.floor(cur * 1000) + settingsRef.current.lyricsOffsetMs);
+      let activeIdx = -1;
+      for (let i = 0; i < lyr.lines.length; i++) {
+        if (curMs >= lyr.lines[i].startMs) activeIdx = i;
+        else break;
+      }
+      if (activeIdx >= 0) {
+        activeLyric = lyr.lines[activeIdx].text || null;
+        if (settingsRef.current.showRomanizedLyrics && lyr.lines[activeIdx].romanized) {
+          activeRomanized = lyr.lines[activeIdx].romanized ?? null;
+        }
+      }
+    }
+
+    const accentRgb =
+      getComputedStyle(document.documentElement).getPropertyValue("--accent-rgb").trim() ||
+      "238, 178, 166";
+
+    const payload: MiniPlayerPayload = {
+      track,
+      isPlaying: isPlayingRef.current,
+      isLiked: track ? likedIdsRef.current.has(track.videoId) : false,
+      currentTime: cur,
+      duration: dur,
+      activeLyric,
+      activeRomanized,
+      accentRgb,
+    };
+    void emit("mini-player-state", payload).catch(() => {});
+  }, []);
+
+  const broadcastMiniPlayerStateRef = useRef(broadcastMiniPlayerState);
+  broadcastMiniPlayerStateRef.current = broadcastMiniPlayerState;
+
+  const handleToggleLikeRef = useRef<(track: Track) => Promise<void>>(async () => {});
+
   const handleNextRef = useRef(handleNext);
   const handlePrevRef = useRef(handlePrev);
   const handleTogglePlayRef = useRef(handleTogglePlay);
@@ -537,6 +614,33 @@ export default function App() {
       onTimeUpdate: (cur, dur) => {
         currentTimeRef.current = cur;
         maybePreloadUpcoming(cur, dur);
+
+        // SponsorBlock (music_offtopic): automatically skip non-music intros/outros once per segment
+        if (settingsRef.current.sponsorBlockEnabled && sponsorSegmentsRef.current.length > 0) {
+          for (const seg of sponsorSegmentsRef.current) {
+            if (
+              !skippedSponsorUuidsRef.current.has(seg.uuid) &&
+              cur >= seg.startSec &&
+              cur < seg.endSec - 0.35
+            ) {
+              skippedSponsorUuidsRef.current.add(seg.uuid);
+              const target = dur > 1 ? Math.min(seg.endSec, Math.max(0, dur - 0.5)) : seg.endSec;
+              engineRef.current?.seek(target);
+              pushToast("Skipped non-music section (SponsorBlock)", "info");
+              break;
+            }
+          }
+        }
+
+        // Throttled broadcast to Floating Mini Player only when open
+        if (miniPlayerOpenRef.current) {
+          const now = performance.now();
+          if (now - lastMiniEmitAtRef.current >= 350) {
+            lastMiniEmitAtRef.current = now;
+            broadcastMiniPlayerStateRef.current();
+          }
+        }
+
         // Periodically checkpoint playback position (~every 6 seconds)
         if (Math.abs(cur - lastQueuePosSavedRef.current) >= 6) {
           lastQueuePosSavedRef.current = cur;
@@ -551,9 +655,18 @@ export default function App() {
         }
       },
       onEnded: () => {
+        if (sleepTimerRef.current.kind === "end_of_track") {
+          setSleepTimer({ kind: "off" });
+          engineRef.current?.pause();
+          pushToast("Sleep timer paused at end of track", "info");
+          return;
+        }
         void handleNextRef.current(false);
       },
       onCrossfadeNeeded: () => {
+        if (sleepTimerRef.current.kind === "end_of_track") {
+          return;
+        }
         void handleNextRef.current(true);
       },
       onError: (msg) => {
@@ -578,7 +691,158 @@ export default function App() {
     engine.setLoudnessNormalization(settings.loudnessNormalization);
     engine.setEq(settings.eqEnabled, settings.eqBands);
     engine.setPlaybackSpeed(settings.playbackSpeed, settings.preservePitch);
+    void engine.setOutputDevice(settings.audioOutputDeviceId);
   }, [settings, muted]);
+
+  // Sleep Timer countdown + smooth 8-second fade-out before pausing
+  useEffect(() => {
+    if (sleepTimer.kind === "off") {
+      setSleepTimerLabel(null);
+      engineRef.current?.setSleepFadeMultiplier(1.0);
+      return;
+    }
+    if (sleepTimer.kind === "end_of_track") {
+      setSleepTimerLabel("End");
+      engineRef.current?.setSleepFadeMultiplier(1.0);
+      return;
+    }
+
+    const endsAt = sleepTimer.endsAtMs;
+    const tick = () => {
+      const remMs = endsAt - Date.now();
+      if (remMs <= 0) {
+        engineRef.current?.pause();
+        engineRef.current?.setSleepFadeMultiplier(1.0);
+        setSleepTimer({ kind: "off" });
+        setSleepTimerLabel(null);
+        pushToast("Sleep timer paused playback", "info");
+        return;
+      }
+      if (remMs <= 8000) {
+        engineRef.current?.setSleepFadeMultiplier(Math.max(0.02, remMs / 8000));
+      } else {
+        engineRef.current?.setSleepFadeMultiplier(1.0);
+      }
+      const totalSec = Math.ceil(remMs / 1000);
+      const mins = Math.floor(totalSec / 60);
+      const secs = totalSec % 60;
+      setSleepTimerLabel(`${mins}:${secs.toString().padStart(2, "0")}`);
+    };
+
+    tick();
+    const id = window.setInterval(tick, 500);
+    return () => window.clearInterval(id);
+  }, [sleepTimer, pushToast]);
+
+  // Fetch SponsorBlock (music_offtopic) segments for active track or Official MV counterpart
+  useEffect(() => {
+    skippedSponsorUuidsRef.current = new Set();
+  }, [currentTrack?.videoId]);
+
+  useEffect(() => {
+    const targetVid = resolvedMvVideoId || currentTrack?.videoId;
+    if (!settings.sponsorBlockEnabled || !targetVid) {
+      sponsorSegmentsRef.current = [];
+      return;
+    }
+    let cancelled = false;
+    void api
+      .getSponsorSegments(targetVid)
+      .then((segs) => {
+        if (!cancelled) {
+          sponsorSegmentsRef.current = segs;
+        }
+      })
+      .catch(() => {
+        if (!cancelled) sponsorSegmentsRef.current = [];
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [currentTrack?.videoId, resolvedMvVideoId, settings.sponsorBlockEnabled]);
+
+  // Keep Discord Rich Presence synced cleanly with active playback
+  useEffect(() => {
+    if (!settings.discordRpcEnabled) {
+      setDiscordStatus({ connected: false, message: "Disabled" });
+      return;
+    }
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      const dur = engineRef.current?.getDuration() || currentTrack?.durationSeconds || 0;
+      void api
+        .updateDiscordPresence({
+          track: currentTrack,
+          isPlaying,
+          positionSeconds: currentTimeRef.current,
+          durationSeconds: dur,
+        })
+        .then((st) => {
+          if (!cancelled) setDiscordStatus(st);
+        })
+        .catch(() => {});
+    }, 350);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [
+    currentTrack?.videoId,
+    isPlaying,
+    settings.discordRpcEnabled,
+    settings.discordClientId,
+    discordSyncNonce,
+  ]);
+
+  // Broadcast live snapshot to Floating Mini Player whenever key playback state changes
+  useEffect(() => {
+    if (miniPlayerOpen) {
+      broadcastMiniPlayerState();
+    }
+  }, [
+    miniPlayerOpen,
+    currentTrack,
+    isPlaying,
+    likedIds,
+    lyrics,
+    settings.showRomanizedLyrics,
+    settings.dynamicTheme,
+    broadcastMiniPlayerState,
+  ]);
+
+  // Check for GitHub Releases updates once after startup (rate-limit free redirect check)
+  const runUpdateCheck = useCallback(
+    async (manual: boolean) => {
+      setCheckingUpdates(true);
+      try {
+        const res = await api.checkForUpdates();
+        if (res.hasUpdate) {
+          setUpdateInfo(res);
+          if (manual) {
+            pushToast(`Update available: Velune Desktop v${res.latestVersion}`, "success");
+          }
+        } else if (manual) {
+          pushToast(`Velune Desktop is up to date (v${res.currentVersion})`, "info");
+        }
+      } catch (err) {
+        if (manual) {
+          pushToast(`Update check failed: ${String(err)}`, "error");
+        }
+      } finally {
+        setCheckingUpdates(false);
+      }
+    },
+    [pushToast]
+  );
+
+  useEffect(() => {
+    if (!settings.checkUpdates) return;
+    const timer = window.setTimeout(() => {
+      void runUpdateCheck(false);
+    }, 4500);
+    return () => window.clearTimeout(timer);
+  }, [settings.checkUpdates, runUpdateCheck]);
 
   // Keep primary non-empty local playlist ready for Home Spotlight & quick start
   const primaryLocalPlaylist = localPlaylists.find((p) => p.trackCount > 0) ?? null;
@@ -870,11 +1134,17 @@ export default function App() {
     }
   }, [accountOpen, account, ytmSyncData, ytmSyncing, handleSyncYtmLibrary]);
 
-  // Listen to Windows System Tray media menu, visibility sleep, and YTM auth events
+  // Listen to System Tray, Window Visibility, YTM Auth, Global Hotkeys & Floating Mini Player events
   useEffect(() => {
     let unlistenMedia: (() => void) | undefined;
     let unlistenVis: (() => void) | undefined;
     let unlistenAuth: (() => void) | undefined;
+    let unlistenHotkeys: (() => void) | undefined;
+    let unlistenMiniVis: (() => void) | undefined;
+    let unlistenMiniAction: (() => void) | undefined;
+
+    void api.isMiniPlayerOpen().then(setMiniPlayerOpen).catch(() => {});
+
     void listen<string>("tray-media", (event) => {
       if (event.payload === "toggle") {
         void handleTogglePlayRef.current();
@@ -885,6 +1155,63 @@ export default function App() {
       }
     }).then((fn) => {
       unlistenMedia = fn;
+    });
+
+    void listen<string>("global-hotkey", (event) => {
+      if (event.payload === "toggle-play") {
+        void handleTogglePlayRef.current();
+      } else if (event.payload === "prev") {
+        void handlePrevRef.current();
+      } else if (event.payload === "next") {
+        void handleNextRef.current(false);
+      } else if (event.payload === "toggle-like") {
+        const q = queueRef.current;
+        const idx = queueIndexRef.current;
+        if (idx >= 0 && idx < q.length) {
+          void handleToggleLikeRef.current(q[idx]);
+        }
+      } else if (event.payload === "toggle-mini-player") {
+        void api.toggleMiniPlayer().then(setMiniPlayerOpen).catch(() => {});
+      }
+    }).then((fn) => {
+      unlistenHotkeys = fn;
+    });
+
+    void listen<boolean>("mini-player-visibility", (event) => {
+      const open = Boolean(event.payload);
+      setMiniPlayerOpen(open);
+      if (open) {
+        window.setTimeout(() => broadcastMiniPlayerStateRef.current(), 180);
+      }
+    }).then((fn) => {
+      unlistenMiniVis = fn;
+    });
+
+    void listen<{ type: string; value?: number }>("mini-player-action", (event) => {
+      const act = event.payload;
+      if (!act) return;
+      if (act.type === "request-state") {
+        broadcastMiniPlayerStateRef.current();
+      } else if (act.type === "toggle-play") {
+        void handleTogglePlayRef.current();
+      } else if (act.type === "prev") {
+        void handlePrevRef.current();
+      } else if (act.type === "next") {
+        void handleNextRef.current(false);
+      } else if (act.type === "toggle-like") {
+        const q = queueRef.current;
+        const idx = queueIndexRef.current;
+        if (idx >= 0 && idx < q.length) {
+          void handleToggleLikeRef.current(q[idx]);
+        }
+      } else if (act.type === "seek" && typeof act.value === "number") {
+        if (engineRef.current?.hasActiveSource()) {
+          engineRef.current.seek(act.value);
+          setDiscordSyncNonce((n) => n + 1);
+        }
+      }
+    }).then((fn) => {
+      unlistenMiniAction = fn;
     });
 
     void listen<boolean>("window-visibility", (event) => {
@@ -913,6 +1240,9 @@ export default function App() {
       if (unlistenMedia) unlistenMedia();
       if (unlistenVis) unlistenVis();
       if (unlistenAuth) unlistenAuth();
+      if (unlistenHotkeys) unlistenHotkeys();
+      if (unlistenMiniVis) unlistenMiniVis();
+      if (unlistenMiniAction) unlistenMiniAction();
       document.documentElement.classList.remove("velune-hidden");
     };
   }, [loadHome, handleSyncYtmLibrary, pushToast]);
@@ -1063,6 +1393,8 @@ export default function App() {
     [pushToast]
   );
 
+  handleToggleLikeRef.current = handleToggleLike;
+
   const trackActions: TrackActionProps = {
     currentVideoId: currentTrack?.videoId ?? null,
     isPlaying,
@@ -1109,6 +1441,10 @@ export default function App() {
         playlists={localPlaylists}
         likedCount={likedIds.size}
         cachedCount={cachedIds.size}
+        engine={engineRef.current}
+        isPlaying={isPlaying}
+        trackTitle={currentTrack?.title ?? null}
+        showPixelCompanion={settings.showPixelCompanion}
         onNavigate={navigate}
         onCreatePlaylist={async (name) => {
           const created = await api.createPlaylist(name);
@@ -1138,6 +1474,7 @@ export default function App() {
           eqEnabled={settings.eqEnabled}
           studioOpen={rightPanel === "studio"}
           account={account}
+          updateInfo={updateInfo}
           serverPort={serverPort}
           serverToken={serverToken}
           onBack={() => setNavPos((p) => Math.max(0, p - 1))}
@@ -1153,6 +1490,12 @@ export default function App() {
             setRightPanel((p) => (p === "studio" ? "none" : "studio"))
           }
           onOpenAccount={() => setAccountOpen(true)}
+          onOpenUpdate={() => {
+            if (updateInfo?.releaseUrl) {
+              void api.openExternalUrl(updateInfo.releaseUrl).catch(() => {});
+            }
+          }}
+          onDismissUpdate={() => setUpdateInfo(null)}
           onPlayTrack={(t) => handlePlayTrack(t)}
           onOpenAlbum={(browseId) => navigate({ view: "album", browseId })}
           onOpenArtist={(browseId) => navigate({ view: "artist", browseId })}
@@ -1279,6 +1622,11 @@ export default function App() {
                 setLocalPlaylists(all);
                 setLocalPlaylistDetail(updated);
               }}
+              onReorderTrack={async (playlistId, fromIndex, toIndex) => {
+                const updated = await api.reorderPlaylistTrack(playlistId, fromIndex, toIndex);
+                if (updated) setLocalPlaylistDetail(updated);
+                setLocalPlaylists(await api.listPlaylists());
+              }}
             />
           )}
 
@@ -1369,6 +1717,22 @@ export default function App() {
           isPlaying={isPlaying}
           streamInfo={streamInfo}
           settings={settings}
+          sleepTimer={sleepTimer}
+          sleepTimerLabel={sleepTimerLabel}
+          discordStatus={discordStatus}
+          checkingUpdates={checkingUpdates}
+          onSetSleepTimer={(mode) => {
+            setSleepTimer(mode);
+            if (mode.kind === "off") {
+              pushToast("Sleep timer cancelled", "info");
+            } else if (mode.kind === "end_of_track") {
+              pushToast("Sleep timer set for end of current track", "info");
+            } else {
+              const mins = Math.max(1, Math.round((mode.endsAtMs - Date.now()) / 60_000));
+              pushToast(`Sleep timer set for ${mins} minutes`, "info");
+            }
+          }}
+          onCheckUpdatesNow={() => void runUpdateCheck(true)}
           onUpdateSettings={updateSettings}
           onClose={() => setRightPanel("none")}
         />
@@ -1387,6 +1751,8 @@ export default function App() {
           muted={muted}
           isLiked={currentTrack ? likedIds.has(currentTrack.videoId) : false}
           lyricsOpen={lyricsOpen}
+          miniPlayerOpen={miniPlayerOpen}
+          sleepTimerLabel={sleepTimerLabel}
           rightPanel={rightPanel}
           eqEnabled={settings.eqEnabled}
           onTogglePlay={() => void handleTogglePlay()}
@@ -1396,6 +1762,7 @@ export default function App() {
           onSeek={(sec) => {
             if (engineRef.current?.hasActiveSource()) {
               engineRef.current.seek(sec);
+              setDiscordSyncNonce((n) => n + 1);
             } else {
               restoredPositionRef.current = sec;
               currentTimeRef.current = sec;
@@ -1413,6 +1780,12 @@ export default function App() {
           }}
           onToggleMute={() => setMuted((m) => !m)}
           onToggleLyrics={() => setLyricsOpen((v) => !v)}
+          onToggleMiniPlayer={() =>
+            void api
+              .toggleMiniPlayer()
+              .then(setMiniPlayerOpen)
+              .catch((err) => pushToast(`Mini Player failed: ${String(err)}`, "error"))
+          }
           onToggleRightPanel={(panel) =>
             setRightPanel((prev) => (prev === panel ? "none" : panel))
           }
@@ -1436,6 +1809,7 @@ export default function App() {
         lyricsLoading={lyricsLoading}
         preferredProvider={settings.preferredLyricsProvider}
         offsetMs={settings.lyricsOffsetMs}
+        showRomanized={settings.showRomanizedLyrics}
         isLiked={currentTrack ? likedIds.has(currentTrack.videoId) : false}
         isPinned={currentTrack ? pinnedIds.has(currentTrack.videoId) : false}
         isDownloading={currentTrack ? downloadingIds.has(currentTrack.videoId) : false}
@@ -1446,6 +1820,7 @@ export default function App() {
         onSeek={(sec) => {
           if (engineRef.current?.hasActiveSource()) {
             engineRef.current.seek(sec);
+            setDiscordSyncNonce((n) => n + 1);
           } else {
             restoredPositionRef.current = sec;
             currentTimeRef.current = sec;
@@ -1469,6 +1844,10 @@ export default function App() {
           updateSettings({ preferredLyricsProvider: provider })
         }
         onChangeOffsetMs={(ms) => updateSettings({ lyricsOffsetMs: ms })}
+        onToggleRomanized={() =>
+          updateSettings({ showRomanizedLyrics: !settings.showRomanizedLyrics })
+        }
+        onVideoResolved={setResolvedMvVideoId}
         onOpenArtist={(browseId) => navigate({ view: "artist", browseId })}
         onOpenAlbum={(browseId) => navigate({ view: "album", browseId })}
       />

@@ -1,6 +1,7 @@
 use crate::models::{
     AlbumRef, AppSettings, ArtistRef, CacheSummary, CachedTrackInfo, HistoryEntry, ListeningStats,
-    LocalPlaylist, LocalPlaylistDetail, LyricsData, PersistedQueue, TopTrackStat, Track,
+    LocalPlaylist, LocalPlaylistDetail, LyricsData, PersistedQueue, SponsorSegment, TopTrackStat,
+    Track,
 };
 use chrono::Utc;
 use rusqlite::{params, Connection, OptionalExtension};
@@ -132,6 +133,12 @@ impl Database {
                 payload_json TEXT NOT NULL,
                 fetched_at INTEGER NOT NULL,
                 PRIMARY KEY (video_id, provider)
+            );
+
+            CREATE TABLE IF NOT EXISTS sponsorblock_cache (
+                video_id TEXT PRIMARY KEY,
+                segments_json TEXT NOT NULL,
+                fetched_at INTEGER NOT NULL
             );
 
             CREATE TABLE IF NOT EXISTS settings (
@@ -448,6 +455,46 @@ impl Database {
             "UPDATE playlists SET updated_at = ?1 WHERE id = ?2",
             params![now, playlist_id],
         )?;
+        Ok(())
+    }
+
+    pub fn reorder_playlist_track(
+        &self,
+        playlist_id: &str,
+        from_index: usize,
+        to_index: usize,
+    ) -> Result<(), DbError> {
+        let mut conn = self.lock()?;
+        let mut stmt = conn.prepare(
+            "SELECT video_id FROM playlist_tracks
+             WHERE playlist_id = ?1
+             ORDER BY position ASC, added_at ASC",
+        )?;
+        let mut ids: Vec<String> = stmt
+            .query_map(params![playlist_id], |r| r.get(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        drop(stmt);
+
+        if from_index >= ids.len() || to_index >= ids.len() || from_index == to_index {
+            return Ok(());
+        }
+
+        let moved = ids.remove(from_index);
+        ids.insert(to_index, moved);
+
+        let now = Utc::now().timestamp();
+        let tx = conn.transaction()?;
+        for (idx, vid) in ids.iter().enumerate() {
+            tx.execute(
+                "UPDATE playlist_tracks SET position = ?1 WHERE playlist_id = ?2 AND video_id = ?3",
+                params![idx as i64, playlist_id, vid],
+            )?;
+        }
+        tx.execute(
+            "UPDATE playlists SET updated_at = ?1 WHERE id = ?2",
+            params![now, playlist_id],
+        )?;
+        tx.commit()?;
         Ok(())
     }
 
@@ -819,6 +866,50 @@ impl Database {
         Ok(())
     }
 
+    // --- SponsorBlock Cache ---
+
+    pub fn get_cached_sponsor_segments(
+        &self,
+        video_id: &str,
+        ttl_secs: i64,
+    ) -> Result<Option<Vec<SponsorSegment>>, DbError> {
+        let conn = self.lock()?;
+        let row: Option<(String, i64)> = conn
+            .query_row(
+                "SELECT segments_json, fetched_at FROM sponsorblock_cache WHERE video_id = ?1",
+                params![video_id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        if let Some((json_str, fetched_at)) = row {
+            if Utc::now().timestamp().saturating_sub(fetched_at) <= ttl_secs {
+                if let Ok(parsed) = serde_json::from_str::<Vec<SponsorSegment>>(&json_str) {
+                    return Ok(Some(parsed));
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    pub fn put_cached_sponsor_segments(
+        &self,
+        video_id: &str,
+        segments: &[SponsorSegment],
+    ) -> Result<(), DbError> {
+        let conn = self.lock()?;
+        let payload = serde_json::to_string(segments)?;
+        let now = Utc::now().timestamp();
+        conn.execute(
+            "INSERT INTO sponsorblock_cache (video_id, segments_json, fetched_at)
+             VALUES (?1, ?2, ?3)
+             ON CONFLICT(video_id) DO UPDATE SET
+                segments_json = excluded.segments_json,
+                fetched_at = excluded.fetched_at",
+            params![video_id, payload, now],
+        )?;
+        Ok(())
+    }
+
     // --- Settings ---
 
     pub fn load_settings(&self) -> Result<AppSettings, DbError> {
@@ -925,8 +1016,24 @@ mod tests {
         let detail = db.get_playlist_detail(&pl.id).unwrap().unwrap();
         assert_eq!(detail.tracks.len(), 2);
         assert_eq!(detail.tracks[0].video_id, "vid1");
+        db.reorder_playlist_track(&pl.id, 0, 1).unwrap();
+        let reordered = db.get_playlist_detail(&pl.id).unwrap().unwrap();
+        assert_eq!(reordered.tracks[0].video_id, "vid2");
+        assert_eq!(reordered.tracks[1].video_id, "vid1");
         db.remove_track_from_playlist(&pl.id, "vid1").unwrap();
         assert_eq!(db.get_playlist_detail(&pl.id).unwrap().unwrap().tracks.len(), 1);
+
+        // SponsorBlock cache
+        let segs = vec![SponsorSegment {
+            start_sec: 0.0,
+            end_sec: 12.5,
+            category: "music_offtopic".to_string(),
+            uuid: "seg-1".to_string(),
+        }];
+        db.put_cached_sponsor_segments("vid1", &segs).unwrap();
+        let cached_segs = db.get_cached_sponsor_segments("vid1", 3600).unwrap().unwrap();
+        assert_eq!(cached_segs.len(), 1);
+        assert!((cached_segs[0].end_sec - 12.5).abs() < 1e-6);
 
         // History & stats
         db.record_play(&t1).unwrap();

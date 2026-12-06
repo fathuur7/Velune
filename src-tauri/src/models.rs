@@ -205,6 +205,8 @@ pub struct LyricLine {
     pub end_ms: Option<u64>,
     pub text: String,
     pub words: Vec<LyricWord>,
+    #[serde(default)]
+    pub romanized: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -303,6 +305,22 @@ pub struct AppSettings {
     pub dynamic_theme: bool,
     #[serde(default = "default_true")]
     pub minimize_to_tray: bool,
+    #[serde(default = "default_true")]
+    pub show_romanized_lyrics: bool,
+    #[serde(default = "default_true")]
+    pub sponsor_block_enabled: bool,
+    #[serde(default)]
+    pub discord_rpc_enabled: bool,
+    #[serde(default)]
+    pub discord_client_id: String,
+    #[serde(default = "default_true")]
+    pub global_hotkeys_enabled: bool,
+    #[serde(default = "default_true")]
+    pub check_updates: bool,
+    #[serde(default)]
+    pub audio_output_device_id: String,
+    #[serde(default = "default_true")]
+    pub show_pixel_companion: bool,
 }
 
 impl Default for AppSettings {
@@ -322,6 +340,14 @@ impl Default for AppSettings {
             lyrics_offset_ms: 0,
             dynamic_theme: true,
             minimize_to_tray: true,
+            show_romanized_lyrics: true,
+            sponsor_block_enabled: true,
+            discord_rpc_enabled: false,
+            discord_client_id: String::new(),
+            global_hotkeys_enabled: true,
+            check_updates: true,
+            audio_output_device_id: String::new(),
+            show_pixel_companion: true,
         }
     }
 }
@@ -354,6 +380,31 @@ pub struct YtmSyncResult {
     pub albums_found: usize,
     pub account_playlists: Vec<BrowseItem>,
     pub saved_albums: Vec<BrowseItem>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SponsorSegment {
+    pub start_sec: f64,
+    pub end_sec: f64,
+    pub category: String,
+    pub uuid: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiscordRpcStatus {
+    pub connected: bool,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateCheckResult {
+    pub current_version: String,
+    pub latest_version: String,
+    pub has_update: bool,
+    pub release_url: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

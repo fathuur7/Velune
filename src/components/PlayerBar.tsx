@@ -15,6 +15,8 @@ import {
   SlidersHorizontal,
   Loader2,
   ChevronUp,
+  PictureInPicture2,
+  Moon,
 } from "lucide-react";
 import type { RepeatMode, Track } from "../types/music";
 import type { DualDeckAudioEngine } from "../audio/AudioEngine";
@@ -39,6 +41,8 @@ interface PlayerBarProps {
   muted: boolean;
   isLiked: boolean;
   lyricsOpen: boolean;
+  miniPlayerOpen: boolean;
+  sleepTimerLabel: string | null;
   rightPanel: "none" | "queue" | "studio";
   eqEnabled: boolean;
   onTogglePlay: () => void;
@@ -52,6 +56,7 @@ interface PlayerBarProps {
   onVolumeChange: (vol: number) => void;
   onToggleMute: () => void;
   onToggleLyrics: () => void;
+  onToggleMiniPlayer: () => void;
   onToggleRightPanel: (panel: "queue" | "studio") => void;
   onOpenArtist: (browseId: string) => void;
 }
@@ -67,6 +72,8 @@ export function PlayerBar({
   muted,
   isLiked,
   lyricsOpen,
+  miniPlayerOpen,
+  sleepTimerLabel,
   rightPanel,
   eqEnabled,
   onTogglePlay,
@@ -80,6 +87,7 @@ export function PlayerBar({
   onVolumeChange,
   onToggleMute,
   onToggleLyrics,
+  onToggleMiniPlayer,
   onToggleRightPanel,
   onOpenArtist,
 }: PlayerBarProps) {
@@ -315,8 +323,33 @@ export function PlayerBar({
           </div>
         </div>
 
-        {/* Right: Lyrics, Queue, Studio, Volume */}
-        <div className="relative z-10 flex items-center justify-end gap-1 w-[245px]">
+        {/* Right: Sleep badge, Mini Player, Lyrics, Queue, Studio, Volume */}
+        <div className="relative z-10 flex items-center justify-end gap-1 w-[290px]">
+          {sleepTimerLabel && (
+            <button
+              type="button"
+              onClick={() => onToggleRightPanel("studio")}
+              className="pressable inline-flex items-center gap-1 px-2 py-1 rounded-full bg-[var(--pill-bg)] border border-[var(--pill-border)] text-[10.5px] font-num font-medium text-[var(--accent)] mr-0.5"
+              title="Sleep timer active — click to adjust in Audio Studio"
+            >
+              <Moon className="w-3 h-3" />
+              <span>{sleepTimerLabel}</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={onToggleMiniPlayer}
+            className={`pressable p-2 rounded-full ${
+              miniPlayerOpen
+                ? "bg-[var(--pill-bg)] text-[var(--accent)]"
+                : "text-[#a09d97] hover:text-[#f5f5f4] hover:bg-white/[0.06]"
+            }`}
+            title="Floating Mini Player (Ctrl+Alt+M)"
+          >
+            <PictureInPicture2 className="w-4 h-4" />
+          </button>
+
           <button
             type="button"
             onClick={onToggleLyrics}

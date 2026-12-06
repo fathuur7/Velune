@@ -6,9 +6,16 @@ import {
   X,
   SlidersHorizontal,
   User,
+  ArrowUpCircle,
 } from "lucide-react";
 import { api, proxyImageUrl } from "../api/tauri";
-import type { AccountProfile, BrowseItem, SearchSuggestionsData, Track } from "../types/music";
+import type {
+  AccountProfile,
+  BrowseItem,
+  SearchSuggestionsData,
+  Track,
+  UpdateCheckResult,
+} from "../types/music";
 
 interface TopBarProps {
   searchInputRef: React.RefObject<HTMLInputElement | null>;
@@ -18,6 +25,7 @@ interface TopBarProps {
   eqEnabled: boolean;
   studioOpen: boolean;
   account: AccountProfile | null;
+  updateInfo: UpdateCheckResult | null;
   serverPort: number;
   serverToken: string;
   onBack: () => void;
@@ -25,6 +33,8 @@ interface TopBarProps {
   onSubmitSearch: (query: string) => void;
   onToggleStudio: () => void;
   onOpenAccount: () => void;
+  onOpenUpdate: () => void;
+  onDismissUpdate: () => void;
   onPlayTrack: (track: Track) => void;
   onOpenAlbum: (browseId: string) => void;
   onOpenArtist: (browseId: string) => void;
@@ -39,6 +49,7 @@ export function TopBar({
   eqEnabled,
   studioOpen,
   account,
+  updateInfo,
   serverPort,
   serverToken,
   onBack,
@@ -46,6 +57,8 @@ export function TopBar({
   onSubmitSearch,
   onToggleStudio,
   onOpenAccount,
+  onOpenUpdate,
+  onDismissUpdate,
   onPlayTrack,
   onOpenAlbum,
   onOpenArtist,
@@ -224,8 +237,30 @@ export function TopBar({
         )}
       </div>
 
-      {/* Audio Studio + YouTube Music Account controls */}
+      {/* Update Pill + Audio Studio + YouTube Music Account controls */}
       <div className="flex items-center gap-2">
+        {updateInfo?.hasUpdate && (
+          <div className="inline-flex items-center gap-1 pl-2.5 pr-1 py-1 rounded-full bg-[var(--pill-bg)] border border-[var(--pill-border)] text-[11.5px] font-medium text-[var(--accent)]">
+            <button
+              type="button"
+              onClick={onOpenUpdate}
+              className="inline-flex items-center gap-1.5 hover:underline"
+              title={`Open Velune Desktop v${updateInfo.latestVersion} release page`}
+            >
+              <ArrowUpCircle className="w-3.5 h-3.5 shrink-0" />
+              <span>v{updateInfo.latestVersion}</span>
+            </button>
+            <button
+              type="button"
+              onClick={onDismissUpdate}
+              className="p-0.5 rounded-full hover:bg-white/10 text-[var(--accent)]/75 hover:text-[var(--accent)]"
+              title="Dismiss update notice"
+            >
+              <X className="w-3 h-3" />
+            </button>
+          </div>
+        )}
+
         <button
           type="button"
           onClick={onToggleStudio}

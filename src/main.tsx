@@ -10,10 +10,12 @@ import "@fontsource/dm-sans/600.css";
 import "@fontsource/jetbrains-mono/400.css";
 import "@fontsource/jetbrains-mono/500.css";
 import App from "./App";
+import { MiniPlayer } from "./components/MiniPlayer";
 import "./index.css";
 
+const isMiniWindow =
+  new URLSearchParams(window.location.search).get("window") === "mini";
+
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
-  <React.StrictMode>
-    <App />
-  </React.StrictMode>
+  <React.StrictMode>{isMiniWindow ? <MiniPlayer /> : <App />}</React.StrictMode>
 );

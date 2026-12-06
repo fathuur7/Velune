@@ -149,6 +149,7 @@ export interface LyricLine {
   endMs: number | null;
   text: string;
   words: LyricWord[];
+  romanized?: string | null;
 }
 
 export interface LyricsData {
@@ -224,7 +225,50 @@ export interface AppSettings {
   lyricsOffsetMs: number;
   dynamicTheme: boolean;
   minimizeToTray: boolean;
+  showRomanizedLyrics: boolean;
+  sponsorBlockEnabled: boolean;
+  discordRpcEnabled: boolean;
+  discordClientId: string;
+  globalHotkeysEnabled: boolean;
+  checkUpdates: boolean;
+  audioOutputDeviceId: string;
+  showPixelCompanion: boolean;
 }
+
+export interface SponsorSegment {
+  startSec: number;
+  endSec: number;
+  category: string;
+  uuid: string;
+}
+
+export interface DiscordRpcStatus {
+  connected: boolean;
+  message: string;
+}
+
+export interface UpdateCheckResult {
+  currentVersion: string;
+  latestVersion: string;
+  hasUpdate: boolean;
+  releaseUrl: string;
+}
+
+export interface MiniPlayerPayload {
+  track: Track | null;
+  isPlaying: boolean;
+  isLiked: boolean;
+  currentTime: number;
+  duration: number;
+  activeLyric: string | null;
+  activeRomanized: string | null;
+  accentRgb: string;
+}
+
+export type SleepTimerMode =
+  | { kind: "off" }
+  | { kind: "end_of_track" }
+  | { kind: "minutes"; endsAtMs: number };
 
 export interface PersistedQueue {
   tracks: Track[];
@@ -302,4 +346,12 @@ export const DEFAULT_SETTINGS: AppSettings = {
   lyricsOffsetMs: 0,
   dynamicTheme: true,
   minimizeToTray: true,
+  showRomanizedLyrics: true,
+  sponsorBlockEnabled: true,
+  discordRpcEnabled: false,
+  discordClientId: "",
+  globalHotkeysEnabled: true,
+  checkUpdates: true,
+  audioOutputDeviceId: "",
+  showPixelCompanion: true,
 };

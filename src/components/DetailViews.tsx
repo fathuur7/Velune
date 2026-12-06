@@ -372,6 +372,7 @@ export function LocalPlaylistView({
   onRename,
   onDelete,
   onRemoveTrack,
+  onReorderTrack,
 }: {
   detail: LocalPlaylistDetail | null;
   loading: boolean;
@@ -379,9 +380,12 @@ export function LocalPlaylistView({
   onRename: (playlistId: string, name: string) => Promise<void>;
   onDelete: (playlistId: string) => Promise<void>;
   onRemoveTrack: (playlistId: string, videoId: string) => Promise<void>;
+  onReorderTrack?: (playlistId: string, fromIndex: number, toIndex: number) => Promise<void>;
 }) {
   const [editing, setEditing] = useState(false);
   const [draftName, setDraftName] = useState("");
+  const [dragFromIdx, setDragFromIdx] = useState<number | null>(null);
+  const [dragOverIdx, setDragOverIdx] = useState<number | null>(null);
 
   if (loading) return <DetailSkeleton />;
   if (!detail) {
@@ -508,30 +512,68 @@ export function LocalPlaylistView({
         </p>
       ) : (
         <div className="space-y-0.5">
-          {tracks.map((track: Track, idx: number) => (
-            <TrackRow
-              key={`${track.videoId}-${idx}`}
-              track={track}
-              index={idx}
-              isCurrent={actions.currentVideoId === track.videoId}
-              isPlaying={actions.isPlaying}
-              isLiked={actions.likedIds.has(track.videoId)}
-              isCached={actions.cachedIds.has(track.videoId)}
-              isPinned={actions.pinnedIds.has(track.videoId)}
-              isDownloading={actions.downloadingIds.has(track.videoId)}
-              localPlaylists={actions.localPlaylists}
-              onPlay={(t) => actions.onPlayTrack(t, tracks)}
-              onToggleLike={actions.onToggleLike}
-              onDownload={actions.onDownload}
-              onPlayNext={actions.onPlayNext}
-              onAddToQueue={actions.onAddToQueue}
-              onAddToPlaylist={actions.onAddToPlaylist}
-              onOpenArtist={actions.onOpenArtist}
-              onOpenAlbum={actions.onOpenAlbum}
-              onRemoveAction={() => onRemoveTrack(playlist.id, track.videoId)}
-              removeLabel="Remove from playlist"
-            />
-          ))}
+          {tracks.map((track: Track, idx: number) => {
+            const isDragging = dragFromIdx === idx;
+            const isDropTarget = dragOverIdx === idx && dragFromIdx !== null && dragFromIdx !== idx;
+            return (
+              <div
+                key={`${track.videoId}-${idx}`}
+                draggable={Boolean(onReorderTrack)}
+                onDragStart={(e) => {
+                  if (!onReorderTrack) return;
+                  setDragFromIdx(idx);
+                  e.dataTransfer.effectAllowed = "move";
+                  e.dataTransfer.setData("text/plain", String(idx));
+                }}
+                onDragOver={(e) => {
+                  if (!onReorderTrack) return;
+                  e.preventDefault();
+                  e.dataTransfer.dropEffect = "move";
+                  if (dragOverIdx !== idx) setDragOverIdx(idx);
+                }}
+                onDragLeave={() => {
+                  if (dragOverIdx === idx) setDragOverIdx(null);
+                }}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  if (onReorderTrack && dragFromIdx !== null && dragFromIdx !== idx) {
+                    void onReorderTrack(playlist.id, dragFromIdx, idx);
+                  }
+                  setDragFromIdx(null);
+                  setDragOverIdx(null);
+                }}
+                onDragEnd={() => {
+                  setDragFromIdx(null);
+                  setDragOverIdx(null);
+                }}
+                className={`rounded-xl transition-opacity ${isDragging ? "opacity-40" : ""} ${
+                  isDropTarget ? "border-t-2 border-[var(--accent)]" : "border-t-2 border-transparent"
+                }`}
+              >
+                <TrackRow
+                  track={track}
+                  index={idx}
+                  isCurrent={actions.currentVideoId === track.videoId}
+                  isPlaying={actions.isPlaying}
+                  isLiked={actions.likedIds.has(track.videoId)}
+                  isCached={actions.cachedIds.has(track.videoId)}
+                  isPinned={actions.pinnedIds.has(track.videoId)}
+                  isDownloading={actions.downloadingIds.has(track.videoId)}
+                  localPlaylists={actions.localPlaylists}
+                  onPlay={(t) => actions.onPlayTrack(t, tracks)}
+                  onToggleLike={actions.onToggleLike}
+                  onDownload={actions.onDownload}
+                  onPlayNext={actions.onPlayNext}
+                  onAddToQueue={actions.onAddToQueue}
+                  onAddToPlaylist={actions.onAddToPlaylist}
+                  onOpenArtist={actions.onOpenArtist}
+                  onOpenAlbum={actions.onOpenAlbum}
+                  onRemoveAction={() => onRemoveTrack(playlist.id, track.videoId)}
+                  removeLabel="Remove from playlist"
+                />
+              </div>
+            );
+          })}
         </div>
       )}
       </div>

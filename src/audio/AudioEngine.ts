@@ -40,6 +40,8 @@ export class DualDeckAudioEngine {
 
   private volume = 0.85;
   private muted = false;
+  private sleepFadeMultiplier = 1.0;
+  private outputDeviceId = "";
   private crossfadeSeconds = 3.0;
   private loudnessEnabled = true;
   private currentLoudnessDb: number | null = null;
@@ -212,8 +214,12 @@ export class DualDeckAudioEngine {
     this.loudnessGain = loudnessGain;
 
     const masterGain = ctx.createGain();
-    masterGain.gain.value = this.muted ? 0 : this.volume;
+    masterGain.gain.value = this.muted ? 0 : this.volume * this.sleepFadeMultiplier;
     this.masterGain = masterGain;
+
+    if (this.outputDeviceId) {
+      void this.applySinkToCtxAndDecks(this.outputDeviceId);
+    }
 
     const analyser = ctx.createAnalyser();
     analyser.fftSize = 256;
@@ -425,13 +431,55 @@ export class DualDeckAudioEngine {
   public setVolume(vol: number, muted = this.muted): void {
     this.volume = Math.max(0, Math.min(1, vol));
     this.muted = muted;
+    this.applyMasterGain();
+  }
+
+  /** Scales master volume smoothly during Sleep Timer fade-out without mutating saved user volume. */
+  public setSleepFadeMultiplier(mult: number): void {
+    this.sleepFadeMultiplier = Math.max(0, Math.min(1, Number.isFinite(mult) ? mult : 1));
+    this.applyMasterGain();
+  }
+
+  private applyMasterGain(): void {
     if (this.masterGain && this.ctx) {
       this.masterGain.gain.setTargetAtTime(
-        this.muted ? 0 : this.volume,
+        this.muted ? 0 : this.volume * this.sleepFadeMultiplier,
         this.ctx.currentTime,
-        0.02
+        0.03
       );
     }
+  }
+
+  /** Routes playback to a specific OS audio output device (empty string = system default). */
+  public async setOutputDevice(deviceId: string): Promise<boolean> {
+    this.outputDeviceId = deviceId || "";
+    return this.applySinkToCtxAndDecks(this.outputDeviceId);
+  }
+
+  private async applySinkToCtxAndDecks(deviceId: string): Promise<boolean> {
+    let applied = false;
+    type SinkCapable = { setSinkId?: (id: string) => Promise<void> };
+    const ctxSink = this.ctx as (AudioContext & SinkCapable) | null;
+    if (ctxSink && typeof ctxSink.setSinkId === "function") {
+      try {
+        await ctxSink.setSinkId(deviceId);
+        applied = true;
+      } catch {
+        // Fall through to HTMLAudioElement setSinkId if AudioContext.setSinkId is unsupported
+      }
+    }
+    for (const deck of this.decks) {
+      const el = deck.audio as HTMLAudioElement & SinkCapable;
+      if (typeof el.setSinkId === "function") {
+        try {
+          await el.setSinkId(deviceId);
+          applied = true;
+        } catch {
+          // Ignore unavailable/stale device IDs cleanly
+        }
+      }
+    }
+    return applied;
   }
 
   public setCrossfadeSeconds(sec: number): void {

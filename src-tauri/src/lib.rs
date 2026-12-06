@@ -1,11 +1,16 @@
 mod auth;
 mod cache_server;
 mod db;
+mod discord_rpc;
+mod hotkeys;
 mod http_client;
 mod innertube;
 mod lyrics;
 mod models;
+mod romanize;
+mod sponsorblock;
 mod stream_resolver;
+mod updater;
 
 use crate::auth::{clear_session, extract_sapisid, load_session, normalize_cookie_header, save_session, StoredAuthSession};
 use crate::cache_server::{
@@ -13,15 +18,17 @@ use crate::cache_server::{
     start_media_server, MediaServerState,
 };
 use crate::db::Database;
+use crate::discord_rpc::DiscordRpcManager;
+use crate::hotkeys::GlobalHotkeyManager;
 use crate::http_client::build_http_client;
 use crate::innertube::InnerTubeClient;
 use crate::lyrics::LyricsService;
 use crate::models::{
     AccountProfile, AlbumDetail, AppSettings, ArtistDetail, BackendBootstrap, CacheSummary,
-    CachedTrackInfo, HistoryEntry, HomePageData, ListeningStats, LocalPlaylist,
+    CachedTrackInfo, DiscordRpcStatus, HistoryEntry, HomePageData, ListeningStats, LocalPlaylist,
     LocalPlaylistDetail, LyricsData, PersistedQueue, PlaylistContinuationData, PlaylistDetail,
-    ResolvedStreamInfo, ResolvedVideoInfo, SearchPageData, SearchSuggestionsData, Track,
-    UpNextData, YtmSyncResult,
+    ResolvedStreamInfo, ResolvedVideoInfo, SearchPageData, SearchSuggestionsData, SponsorSegment,
+    Track, UpNextData, UpdateCheckResult, YtmSyncResult,
 };
 use crate::stream_resolver::StreamResolver;
 use chrono::Utc;
@@ -42,12 +49,14 @@ use tracing_appender::rolling::Rotation;
 use tracing_subscriber::EnvFilter;
 
 const TRAY_ID: &str = "velune-tray";
+const MINI_PLAYER_WINDOW_LABEL: &str = "mini-player";
 const YTM_LOGIN_WINDOW_LABEL: &str = "ytm-login";
 const YTM_LOGIN_URL: &str = "https://accounts.google.com/ServiceLogin?service=youtube&uilel=3&passive=true&continue=https%3A%2F%2Fmusic.youtube.com%2F&hl=en";
 const YTM_COOKIE_ORIGIN: &str = "https://music.youtube.com/";
 const YTM_LOGIN_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36";
 
 pub struct AppState {
+    pub http: reqwest::Client,
     pub innertube: InnerTubeClient,
     pub db: Database,
     pub lyrics: LyricsService,
@@ -55,6 +64,8 @@ pub struct AppState {
     pub media_port: u16,
     pub data_dir: PathBuf,
     pub account: Arc<RwLock<Option<AccountProfile>>>,
+    pub discord_rpc: DiscordRpcManager,
+    pub hotkeys: GlobalHotkeyManager,
     pub is_quitting: Arc<AtomicBool>,
 }
 
@@ -746,8 +757,194 @@ async fn get_listening_stats(state: State<'_, AppState>) -> Result<ListeningStat
 }
 
 #[tauri::command]
-async fn save_settings(state: State<'_, AppState>, settings: AppSettings) -> Result<(), String> {
-    state.db.save_settings(&settings).map_err(|e| e.to_string())
+async fn save_settings(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    settings: AppSettings,
+) -> Result<(), String> {
+    state.db.save_settings(&settings).map_err(|e| e.to_string())?;
+    state.hotkeys.set_enabled(&app, settings.global_hotkeys_enabled);
+    if !settings.discord_rpc_enabled {
+        state.discord_rpc.disconnect().await;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn reorder_playlist_track(
+    state: State<'_, AppState>,
+    playlist_id: String,
+    from_index: usize,
+    to_index: usize,
+) -> Result<Option<LocalPlaylistDetail>, String> {
+    state
+        .db
+        .reorder_playlist_track(&playlist_id, from_index, to_index)
+        .map_err(|e| e.to_string())?;
+    state
+        .db
+        .get_playlist_detail(&playlist_id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn get_sponsor_segments(
+    state: State<'_, AppState>,
+    video_id: String,
+) -> Result<Vec<SponsorSegment>, String> {
+    Ok(sponsorblock::get_sponsor_segments(&state.http, &state.db, &video_id).await)
+}
+
+#[tauri::command]
+async fn update_discord_presence(
+    state: State<'_, AppState>,
+    track: Option<Track>,
+    is_playing: bool,
+    position_seconds: f64,
+    duration_seconds: f64,
+) -> Result<DiscordRpcStatus, String> {
+    let settings = state.db.load_settings().unwrap_or_default();
+    Ok(state
+        .discord_rpc
+        .update_presence(
+            settings.discord_rpc_enabled,
+            settings.discord_client_id,
+            track,
+            is_playing,
+            position_seconds,
+            duration_seconds,
+        )
+        .await)
+}
+
+#[tauri::command]
+async fn get_discord_rpc_status(state: State<'_, AppState>) -> Result<DiscordRpcStatus, String> {
+    Ok(state.discord_rpc.status().await)
+}
+
+#[tauri::command]
+async fn check_for_updates(state: State<'_, AppState>) -> Result<UpdateCheckResult, String> {
+    updater::check_for_updates(&state.http).await
+}
+
+#[tauri::command]
+fn open_external_url(url: String) -> Result<(), String> {
+    let trimmed = url.trim();
+    let allowed = trimmed.starts_with("https://github.com/fathuur7/Velune")
+        || trimmed.starts_with("https://discord.com/developers/applications");
+    if !allowed || trimmed.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return Err("URL is not in Velune's allowed external destinations".to_string());
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        use std::ffi::OsStr;
+        use std::os::windows::ffi::OsStrExt;
+
+        #[link(name = "shell32")]
+        extern "system" {
+            fn ShellExecuteW(
+                hwnd: *mut std::ffi::c_void,
+                op: *const u16,
+                file: *const u16,
+                params: *const u16,
+                dir: *const u16,
+                show_cmd: i32,
+            ) -> isize;
+        }
+        let op: Vec<u16> = OsStr::new("open").encode_wide().chain(Some(0)).collect();
+        let file: Vec<u16> = OsStr::new(trimmed).encode_wide().chain(Some(0)).collect();
+        let rc = unsafe {
+            ShellExecuteW(
+                std::ptr::null_mut(),
+                op.as_ptr(),
+                file.as_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                1,
+            )
+        };
+        if rc <= 32 {
+            return Err(format!("Could not open URL in default browser (code {rc})"));
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(trimmed)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(trimmed)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+
+    Ok(())
+}
+
+fn toggle_mini_player_window(app: &AppHandle) -> Result<bool, String> {
+    if let Some(existing) = app.get_webview_window(MINI_PLAYER_WINDOW_LABEL) {
+        let _ = existing.close();
+        let _ = app.emit("mini-player-visibility", false);
+        return Ok(false);
+    }
+
+    let width = 368.0;
+    let height = 132.0;
+    let mut builder = WebviewWindowBuilder::new(
+        app,
+        MINI_PLAYER_WINDOW_LABEL,
+        WebviewUrl::App("index.html?window=mini".into()),
+    )
+    .title("Velune Mini")
+    .inner_size(width, height)
+    .resizable(false)
+    .decorations(false)
+    .always_on_top(true)
+    .skip_taskbar(true)
+    .theme(Some(tauri::Theme::Dark));
+
+    if let Ok(Some(monitor)) = app.primary_monitor() {
+        let scale = monitor.scale_factor();
+        let size = monitor.size();
+        let pos = monitor.position();
+        let logical_w = size.width as f64 / scale;
+        let logical_h = size.height as f64 / scale;
+        let logical_x = pos.x as f64 / scale;
+        let logical_y = pos.y as f64 / scale;
+        let x = (logical_x + logical_w - width - 24.0).max(logical_x + 16.0);
+        let y = (logical_y + logical_h - height - 72.0).max(logical_y + 16.0);
+        builder = builder.position(x, y);
+    }
+
+    let win = builder
+        .build()
+        .map_err(|e| format!("Failed to open Mini Player window: {e}"))?;
+    let _ = win.set_focus();
+    let _ = app.emit("mini-player-visibility", true);
+    Ok(true)
+}
+
+#[tauri::command]
+fn toggle_mini_player(app: AppHandle) -> Result<bool, String> {
+    toggle_mini_player_window(&app)
+}
+
+#[tauri::command]
+fn is_mini_player_open(app: AppHandle) -> bool {
+    app.get_webview_window(MINI_PLAYER_WINDOW_LABEL).is_some()
+}
+
+#[tauri::command]
+fn focus_main_window(app: AppHandle) -> Result<(), String> {
+    show_main_window(&app);
+    Ok(())
 }
 
 #[tauri::command]
@@ -826,7 +1023,7 @@ pub fn run() {
     let session_token = generate_session_token();
 
     let media_state = MediaServerState {
-        http,
+        http: http.clone(),
         db: db.clone(),
         resolver,
         cache_dir,
@@ -847,8 +1044,15 @@ pub fn run() {
         }
     };
 
+    let initial_hotkeys_enabled = db
+        .load_settings()
+        .map(|s| s.global_hotkeys_enabled)
+        .unwrap_or(true);
+    let discord_rpc = DiscordRpcManager::new();
+    let hotkeys = GlobalHotkeyManager::new();
     let is_quitting = Arc::new(AtomicBool::new(false));
     let app_state = AppState {
+        http,
         innertube,
         db,
         lyrics,
@@ -856,6 +1060,8 @@ pub fn run() {
         media_port,
         data_dir: data_dir.clone(),
         account: Arc::new(RwLock::new(restored_account)),
+        discord_rpc,
+        hotkeys,
         is_quitting: is_quitting.clone(),
     };
 
@@ -865,8 +1071,15 @@ pub fn run() {
             show_main_window(app);
         }))
         .manage(app_state)
-        .setup(|app| {
+        .setup(move |app| {
+            let state = app.state::<AppState>();
+            state
+                .hotkeys
+                .set_enabled(app.handle(), initial_hotkeys_enabled);
+
             let show_item = MenuItemBuilder::with_id("show", "Open Velune").build(app)?;
+            let mini_item =
+                MenuItemBuilder::with_id("mini_player", "Toggle Mini Player").build(app)?;
             let play_pause_item =
                 MenuItemBuilder::with_id("play_pause", "Play / Pause").build(app)?;
             let prev_item = MenuItemBuilder::with_id("prev", "Previous").build(app)?;
@@ -875,6 +1088,7 @@ pub fn run() {
 
             let menu = MenuBuilder::new(app)
                 .item(&show_item)
+                .item(&mini_item)
                 .separator()
                 .item(&play_pause_item)
                 .item(&prev_item)
@@ -889,6 +1103,9 @@ pub fn run() {
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, event| match event.id().as_ref() {
                     "show" => show_main_window(app),
+                    "mini_player" => {
+                        let _ = toggle_mini_player_window(app);
+                    }
                     "play_pause" => {
                         let _ = app.emit("tray-media", "toggle");
                     }
@@ -901,6 +1118,11 @@ pub fn run() {
                     "quit" => {
                         let state = app.state::<AppState>();
                         state.is_quitting.store(true, Ordering::SeqCst);
+                        state.hotkeys.shutdown();
+                        let rpc = state.discord_rpc.clone();
+                        tauri::async_runtime::spawn(async move {
+                            rpc.disconnect().await;
+                        });
                         app.exit(0);
                     }
                     _ => {}
@@ -924,6 +1146,12 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
+            if window.label() == MINI_PLAYER_WINDOW_LABEL {
+                if let WindowEvent::Destroyed = event {
+                    let _ = window.app_handle().emit("mini-player-visibility", false);
+                }
+                return;
+            }
             if window.label() != "main" {
                 return;
             }
@@ -942,6 +1170,15 @@ pub fn run() {
                         api.prevent_close();
                         let _ = window.hide();
                         let _ = window.app_handle().emit("window-visibility", false);
+                    } else {
+                        state.hotkeys.shutdown();
+                        let rpc = state.discord_rpc.clone();
+                        tauri::async_runtime::spawn(async move {
+                            rpc.disconnect().await;
+                        });
+                        if let Some(mini) = window.app_handle().get_webview_window(MINI_PLAYER_WINDOW_LABEL) {
+                            let _ = mini.close();
+                        }
                     }
                 }
                 WindowEvent::Resized(size) => {
@@ -981,6 +1218,7 @@ pub fn run() {
             get_local_playlist_detail,
             add_track_to_playlist,
             remove_track_from_playlist,
+            reorder_playlist_track,
             record_play,
             get_history,
             clear_history,
@@ -988,6 +1226,14 @@ pub fn run() {
             save_settings,
             save_queue_state,
             set_tray_tooltip,
+            get_sponsor_segments,
+            update_discord_presence,
+            get_discord_rpc_status,
+            check_for_updates,
+            open_external_url,
+            toggle_mini_player,
+            is_mini_player_open,
+            focus_main_window,
             open_ytm_login_window,
             complete_ytm_login_from_window,
             login_ytm_with_cookie,

@@ -65,7 +65,8 @@ impl LyricsService {
             preferred_provider
         };
 
-        if let Ok(Some(cached)) = self.db.get_cached_lyrics(video_id, cache_key) {
+        if let Ok(Some(mut cached)) = self.db.get_cached_lyrics(video_id, cache_key) {
+            crate::romanize::annotate_lyrics(&mut cached);
             return cached;
         }
 
@@ -92,7 +93,8 @@ impl LyricsService {
                 _ => None,
             };
 
-            if let Some(data) = candidate {
+            if let Some(mut data) = candidate {
+                crate::romanize::annotate_lyrics(&mut data);
                 // Honor explicit provider selection (e.g. user clicked the YouTube tab) immediately
                 if cache_key == provider || data.synced || data.instrumental {
                     let _ = self.db.save_cached_lyrics(video_id, cache_key, &data);
@@ -440,6 +442,7 @@ pub fn parse_lrc(lrc: &str) -> Vec<LyricLine> {
                 end_ms: None,
                 text: clean_text.clone(),
                 words: words.clone(),
+                romanized: None,
             });
         }
     }
@@ -552,6 +555,7 @@ pub fn parse_ttml(xml: &str) -> Vec<LyricLine> {
                             end_ms,
                             text: text_clean,
                             words: p_words.clone(),
+                            romanized: None,
                         });
                     }
                     in_p = false;
