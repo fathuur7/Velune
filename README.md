@@ -7,7 +7,7 @@
 **A fast, ad-free, open-source YouTube Music desktop client built with Rust, Tauri v2, and React.**
 
 [![No Ads](https://img.shields.io/badge/Ads-No%20Ads%20%E2%80%A2%20Free-10b981?style=for-the-badge)](https://github.com/fathuur7/Velune/releases/latest)
-[![Release](https://img.shields.io/badge/Release-v0.1.0-3b82f6?style=for-the-badge)](https://github.com/fathuur7/Velune/releases/tag/v0.1.0)
+[![Release](https://img.shields.io/badge/Release-v0.1.1-3b82f6?style=for-the-badge)](https://github.com/fathuur7/Velune/releases/tag/v0.1.1)
 [![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux-6366f1?style=for-the-badge)](#download--installation)
 [![Stack](https://img.shields.io/badge/Built%20With-Rust%20%2B%20Tauri%20v2-f97316?style=for-the-badge)](#architecture)
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-22c55e?style=for-the-badge)](./LICENSE)
@@ -41,7 +41,7 @@ Download prebuilt binaries from **[GitHub Releases](https://github.com/fathuur7/
 
 | Platform | Available Builds | Notes |
 | --- | --- | --- |
-| **Windows 10 / 11 (x64)** | [`Velune.Desktop_0.1.0_x64-setup.exe`](https://github.com/fathuur7/Velune/releases/download/v0.1.0/Velune.Desktop_0.1.0_x64-setup.exe) (NSIS Installer)<br>[`Velune.Desktop_0.1.0_x64_en-US.msi`](https://github.com/fathuur7/Velune/releases/download/v0.1.0/Velune.Desktop_0.1.0_x64_en-US.msi) (MSI Installer)<br>[`velune-desktop-windows-x64-portable.exe`](https://github.com/fathuur7/Velune/releases/download/v0.1.0/velune-desktop-windows-x64-portable.exe) (Portable EXE) | Portable `.exe` needs **zero extra DLLs**, no Node.js, no Rust, and no `yt-dlp`. Only Microsoft Edge WebView2 Runtime is required (preinstalled on Windows 11 and modern Windows 10). |
+| **Windows 10 / 11 (x64)** | [`Velune.Desktop_0.1.1_x64_en-US.msi`](https://github.com/fathuur7/Velune/releases/download/v0.1.1/Velune.Desktop_0.1.1_x64_en-US.msi) (MSI Installer — recommended)<br>[`Velune.Desktop_0.1.1_x64-setup.exe`](https://github.com/fathuur7/Velune/releases/download/v0.1.1/Velune.Desktop_0.1.1_x64-setup.exe) (NSIS Installer)<br>[`velune-desktop-windows-x64-portable.zip`](https://github.com/fathuur7/Velune/releases/download/v0.1.1/velune-desktop-windows-x64-portable.zip) / [`.exe`](https://github.com/fathuur7/Velune/releases/download/v0.1.1/velune-desktop-windows-x64-portable.exe) (Portable) | Portable `.exe` needs **zero extra DLLs**, no Node.js, no Rust, and no `yt-dlp`. Only Microsoft Edge WebView2 Runtime is required (preinstalled on Windows 11 and modern Windows 10). |
 | **macOS 11+ (Apple Silicon & Intel)** | `.dmg` (`aarch64` & `x86_64`) via GitHub Actions Release workflow | Unsigned builds require right-click → **Open** on first launch. |
 | **Linux (x64)** | `.AppImage` & `.deb` via GitHub Actions Release workflow | `.AppImage` bundles the GStreamer media framework; `.deb` recommends `gstreamer1.0-libav`, `gstreamer1.0-plugins-good`, `gstreamer1.0-plugins-bad`, and `libayatana-appindicator3-1`. |
 
@@ -49,7 +49,7 @@ Download prebuilt binaries from **[GitHub Releases](https://github.com/fathuur7/
 
 Community open-source builds are currently **unsigned** (no paid Authenticode certificate). On first launch, Windows SmartScreen may show *"Windows protected your PC"*:
 
-1. Verify the downloaded portable executable against [`velune-desktop-windows-x64-portable.sha256.txt`](https://github.com/fathuur7/Velune/releases/download/v0.1.0/velune-desktop-windows-x64-portable.sha256.txt):
+1. Verify the downloaded portable executable against [`velune-desktop-windows-x64-portable.sha256.txt`](https://github.com/fathuur7/Velune/releases/download/v0.1.1/velune-desktop-windows-x64-portable.sha256.txt) (and GitHub Build Provenance attestations in the Release):
    ```powershell
    Get-FileHash .\velune-desktop-windows-x64-portable.exe -Algorithm SHA256
    ```
