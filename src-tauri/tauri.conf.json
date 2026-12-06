@@ -33,6 +33,8 @@
     "targets": "all",
     "category": "Music",
     "publisher": "Velune Desktop Contributors",
+    "copyright": "Copyright (c) 2026 Velune Desktop Contributors (GPL-3.0)",
+    "homepage": "https://github.com/fathuur7/Velune",
     "license": "GPL-3.0",
     "licenseFile": "../LICENSE",
     "shortDescription": "Unofficial desktop YouTube Music client built with Rust and Tauri",
@@ -51,7 +53,7 @@
       },
       "nsis": {
         "installMode": "currentUser",
-        "compression": "lzma",
+        "compression": "zlib",
         "installerIcon": "icons/icon.ico",
         "uninstallerIcon": "icons/icon.ico"
       }

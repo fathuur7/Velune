@@ -45,6 +45,6 @@ debug = 0
 
 [profile.release]
 debug = 0
-strip = "symbols"
+strip = "debuginfo"
 lto = "thin"
 
