@@ -1055,7 +1055,7 @@ fn toggle_mini_player_window(app: &AppHandle) -> Result<bool, String> {
     let mut builder = WebviewWindowBuilder::new(
         app,
         MINI_PLAYER_WINDOW_LABEL,
-        WebviewUrl::App("index.html?window=mini".into()),
+        WebviewUrl::App("index.html".into()),
     )
     .title("Velune Mini")
     .inner_size(width, height)
@@ -1063,6 +1063,8 @@ fn toggle_mini_player_window(app: &AppHandle) -> Result<bool, String> {
     .decorations(false)
     .always_on_top(true)
     .skip_taskbar(true)
+    .background_color(tauri::window::Color(13, 13, 12, 255))
+    .initialization_script("window.__VELUNE_MINI__ = true;")
     .theme(Some(tauri::Theme::Dark));
 
     if let Ok(Some(monitor)) = app.primary_monitor() {
@@ -1081,14 +1083,22 @@ fn toggle_mini_player_window(app: &AppHandle) -> Result<bool, String> {
     let win = builder
         .build()
         .map_err(|e| format!("Failed to open Mini Player window: {e}"))?;
+    let app_for_close = app.clone();
+    win.on_window_event(move |ev| {
+        if let WindowEvent::Destroyed = ev {
+            let _ = app_for_close.emit("mini-player-visibility", false);
+        }
+    });
     let _ = win.set_focus();
     let _ = app.emit("mini-player-visibility", true);
     Ok(true)
 }
 
 #[tauri::command]
-fn toggle_mini_player(app: AppHandle) -> Result<bool, String> {
-    toggle_mini_player_window(&app)
+async fn toggle_mini_player(app: AppHandle) -> Result<bool, String> {
+    tokio::task::spawn_blocking(move || toggle_mini_player_window(&app))
+        .await
+        .map_err(|e| format!("Mini Player task failed: {e}"))?
 }
 
 #[tauri::command]
@@ -1259,7 +1269,10 @@ pub fn run() {
                 .on_menu_event(|app, event| match event.id().as_ref() {
                     "show" => show_main_window(app),
                     "mini_player" => {
-                        let _ = toggle_mini_player_window(app);
+                        let handle = app.clone();
+                        std::thread::spawn(move || {
+                            let _ = toggle_mini_player_window(&handle);
+                        });
                     }
                     "play_pause" => {
                         let _ = app.emit("tray-media", "toggle");

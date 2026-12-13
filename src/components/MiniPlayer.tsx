@@ -29,6 +29,9 @@ export function MiniPlayer() {
   const [state, setState] = useState<MiniPlayerPayload>(INITIAL_STATE);
 
   useEffect(() => {
+    document.documentElement.style.backgroundColor = "#0d0d0c";
+    document.body.style.backgroundColor = "#0d0d0c";
+
     let active = true;
     const unlistenPromise = listen<MiniPlayerPayload>("mini-player-state", (ev) => {
       if (active && ev.payload) {
@@ -36,11 +39,16 @@ export function MiniPlayer() {
       }
     });
 
-    // Ask the main window for an immediate snapshot once ready
-    void emit("mini-player-action", { type: "request-state" });
+    // Ask the main window for an immediate snapshot once ready (plus one brief retry)
+    const requestSnapshot = () => {
+      void emit("mini-player-action", { type: "request-state" }).catch(() => {});
+    };
+    requestSnapshot();
+    const retryId = window.setTimeout(requestSnapshot, 250);
 
     return () => {
       active = false;
+      window.clearTimeout(retryId);
       void unlistenPromise.then((fn) => fn());
     };
   }, []);
