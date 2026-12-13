@@ -2,17 +2,23 @@ import { useEffect, useState } from "react";
 import {
   Check,
   ExternalLink,
+  Eye,
+  EyeOff,
   HardDrive,
+  Loader2,
   Monitor,
   RefreshCw,
   SlidersHorizontal,
   X,
 } from "lucide-react";
 import { api } from "../api/tauri";
-import type { AppSettings, DiscordRpcStatus } from "../types/music";
+import type { AppSettings, DiscordDisplayMode, DiscordRpcStatus } from "../types/music";
+
+export type SettingsTabId = "playback" | "storage" | "desktop";
 
 export interface SettingsModalProps {
   open: boolean;
+  initialTab?: SettingsTabId;
   settings: AppSettings;
   discordStatus: DiscordRpcStatus | null;
   checkingUpdates: boolean;
@@ -20,8 +26,6 @@ export interface SettingsModalProps {
   onCheckUpdatesNow: () => void;
   onClose: () => void;
 }
-
-type SettingsTabId = "playback" | "storage" | "desktop";
 
 const SETTINGS_TABS: ReadonlyArray<{
   id: SettingsTabId;
@@ -87,6 +91,7 @@ function SettingsToggle({
 
 export function SettingsModal({
   open,
+  initialTab = "playback",
   settings,
   discordStatus,
   checkingUpdates,
@@ -94,13 +99,27 @@ export function SettingsModal({
   onCheckUpdatesNow,
   onClose,
 }: SettingsModalProps) {
-  const [activeTab, setActiveTab] = useState<SettingsTabId>("playback");
+  const [activeTab, setActiveTab] = useState<SettingsTabId>(initialTab);
   const [discordIdDraft, setDiscordIdDraft] = useState(settings.discordClientId);
   const [savedFeedback, setSavedFeedback] = useState(false);
+  const [lbTokenDraft, setLbTokenDraft] = useState(settings.listenbrainzToken);
+  const [showLbToken, setShowLbToken] = useState(false);
+  const [lbVerifying, setLbVerifying] = useState(false);
+  const [lbFeedback, setLbFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+
+  useEffect(() => {
+    if (open) {
+      setActiveTab(initialTab);
+    }
+  }, [open, initialTab]);
 
   useEffect(() => {
     setDiscordIdDraft(settings.discordClientId);
   }, [settings.discordClientId]);
+
+  useEffect(() => {
+    setLbTokenDraft(settings.listenbrainzToken);
+  }, [settings.listenbrainzToken]);
 
   useEffect(() => {
     if (!open) return;
@@ -129,6 +148,41 @@ export function SettingsModal({
     if (trimmed !== settings.discordClientId) {
       onUpdateSettings({ discordClientId: trimmed });
       setSavedFeedback(true);
+    }
+  };
+
+  const verifyAndSaveListenBrainz = async () => {
+    const trimmed = lbTokenDraft.trim();
+    if (!trimmed) {
+      onUpdateSettings({
+        listenbrainzEnabled: false,
+        listenbrainzToken: "",
+        listenbrainzUsername: "",
+      });
+      setLbFeedback({ ok: true, text: "Token cleared" });
+      return;
+    }
+    setLbVerifying(true);
+    setLbFeedback(null);
+    try {
+      const res = await api.validateListenBrainzToken(trimmed);
+      if (res.valid && res.username) {
+        onUpdateSettings({
+          listenbrainzEnabled: true,
+          listenbrainzToken: trimmed,
+          listenbrainzUsername: res.username,
+        });
+        setLbFeedback({ ok: true, text: `Connected as @${res.username}` });
+      } else {
+        setLbFeedback({ ok: false, text: res.message || "Invalid ListenBrainz token" });
+      }
+    } catch (err) {
+      setLbFeedback({
+        ok: false,
+        text: err instanceof Error ? err.message : "Could not verify token",
+      });
+    } finally {
+      setLbVerifying(false);
     }
   };
 
@@ -161,7 +215,7 @@ export function SettingsModal({
       aria-label="Settings"
     >
       <div
-        className="modal-enter w-full max-w-[780px] h-[560px] max-h-[85vh] flex overflow-hidden rounded-[20px] bg-[#121211] border border-white/[0.075] shadow-[0_32px_80px_rgba(0,0,0,0.72),inset_0_1px_0_rgba(255,255,255,0.06)]"
+        className="modal-enter w-full max-w-[780px] h-[610px] max-h-[86vh] flex overflow-hidden rounded-[20px] bg-[#121211] border border-white/[0.075] shadow-[0_32px_80px_rgba(0,0,0,0.72),inset_0_1px_0_rgba(255,255,255,0.06)]"
         style={{
           backgroundImage:
             "radial-gradient(ellipse 55% 45% at 0% 0%, rgba(var(--accent-rgb), 0.08) 0%, transparent 65%)",
@@ -497,6 +551,172 @@ export function SettingsModal({
                         className="pressable inline-flex items-center gap-1 text-[var(--accent)] hover:underline shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pill-border)] rounded"
                       >
                         <span>Developer Portal</span>
+                        <ExternalLink className="w-3 h-3" />
+                      </button>
+                    </div>
+
+                    {/* Discord status display format & behavior toggles */}
+                    <div className="pt-2 border-t border-white/[0.05] space-y-2.5">
+                      <div className="flex items-center justify-between gap-3">
+                        <span className="text-[11.5px] text-[#9b9994]">
+                          Member list header
+                        </span>
+                        <div className="inline-flex items-center gap-0.5 p-0.5 rounded-full bg-[#10100f]">
+                          {(
+                            [
+                              { id: "artist" as DiscordDisplayMode, label: "Artist" },
+                              { id: "title" as DiscordDisplayMode, label: "Track" },
+                              { id: "app" as DiscordDisplayMode, label: "App" },
+                            ] as const
+                          ).map((mode) => (
+                            <button
+                              key={mode.id}
+                              type="button"
+                              onClick={() =>
+                                onUpdateSettings({ discordDisplayMode: mode.id })
+                              }
+                              className={`pressable px-2.5 py-1 rounded-full text-[11px] font-medium ${
+                                settings.discordDisplayMode === mode.id
+                                  ? "bg-[var(--pill-bg)] text-[var(--accent)]"
+                                  : "text-[#8a8782] hover:text-[#f5f5f4]"
+                              }`}
+                            >
+                              {mode.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <label className="inline-flex items-center gap-2 text-[11.5px] text-[#b8b4ad] cursor-pointer select-none">
+                          <input
+                            type="checkbox"
+                            checked={settings.discordShowPaused}
+                            onChange={(e) =>
+                              onUpdateSettings({ discordShowPaused: e.target.checked })
+                            }
+                            className="accent-[var(--accent)] rounded"
+                          />
+                          <span>Keep status visible while paused</span>
+                        </label>
+
+                        <label className="inline-flex items-center gap-2 text-[11.5px] text-[#b8b4ad] cursor-pointer select-none">
+                          <input
+                            type="checkbox"
+                            checked={settings.discordShowButton}
+                            onChange={(e) =>
+                              onUpdateSettings({ discordShowButton: e.target.checked })
+                            }
+                            className="accent-[var(--accent)] rounded"
+                          />
+                          <span>Show YouTube Music button</span>
+                        </label>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* ListenBrainz Scrobbling & Friends Feed */}
+                <div className="py-4 space-y-3">
+                  <div className="flex items-center justify-between gap-6">
+                    <div className="min-w-0">
+                      <div className="text-[13.5px] font-medium text-[#f5f5f4]">
+                        ListenBrainz & Friends Activity
+                      </div>
+                      <p className="text-xs text-[#8a8782] mt-0.5 leading-relaxed">
+                        Scrobble plays automatically and view friends' live listens in the Friends tab.
+                      </p>
+                    </div>
+                    <SettingsToggle
+                      checked={settings.listenbrainzEnabled}
+                      label="ListenBrainz scrobbling"
+                      onChange={(v) => onUpdateSettings({ listenbrainzEnabled: v })}
+                    />
+                  </div>
+
+                  <div className="p-3.5 rounded-xl bg-[#171716] space-y-2.5">
+                    <div className="flex items-center gap-2">
+                      <div className="relative flex-1 min-w-0">
+                        <input
+                          type={showLbToken ? "text" : "password"}
+                          value={lbTokenDraft}
+                          onChange={(e) => {
+                            setLbTokenDraft(e.target.value);
+                            if (lbFeedback) setLbFeedback(null);
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") void verifyAndSaveListenBrainz();
+                          }}
+                          aria-label="ListenBrainz User Token"
+                          placeholder="Paste ListenBrainz User Token"
+                          className="w-full pl-3 pr-9 py-1.5 rounded-lg bg-[#0f0f0e] text-xs font-mono-num text-[#f5f5f4] placeholder-[#66635e] outline-none ring-1 ring-white/[0.06] focus:ring-[var(--pill-border)] transition-shadow"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowLbToken((v) => !v)}
+                          aria-label={showLbToken ? "Hide token" : "Show token"}
+                          className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-[#75726c] hover:text-[#f5f5f4]"
+                        >
+                          {showLbToken ? (
+                            <EyeOff className="w-3.5 h-3.5" />
+                          ) : (
+                            <Eye className="w-3.5 h-3.5" />
+                          )}
+                        </button>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={lbVerifying}
+                        onClick={() => void verifyAndSaveListenBrainz()}
+                        className="pressable inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-medium shrink-0 bg-[var(--pill-bg)] text-[var(--accent)] hover:brightness-110 disabled:opacity-50"
+                      >
+                        {lbVerifying && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                        <span>{lbVerifying ? "Checking…" : "Verify & Save"}</span>
+                      </button>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-3 text-[11.5px]">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span
+                          className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                            lbFeedback
+                              ? lbFeedback.ok
+                                ? "bg-emerald-400"
+                                : "bg-rose-400"
+                              : settings.listenbrainzEnabled && settings.listenbrainzUsername
+                                ? "bg-emerald-400"
+                                : "bg-[#5c5a55]"
+                          }`}
+                          aria-hidden="true"
+                        />
+                        <span
+                          className={`truncate ${
+                            lbFeedback
+                              ? lbFeedback.ok
+                                ? "text-emerald-400"
+                                : "text-rose-400"
+                              : settings.listenbrainzEnabled && settings.listenbrainzUsername
+                                ? "text-emerald-400"
+                                : "text-[#9b9994]"
+                          }`}
+                        >
+                          {lbFeedback
+                            ? lbFeedback.text
+                            : settings.listenbrainzEnabled && settings.listenbrainzUsername
+                              ? `Connected as @${settings.listenbrainzUsername}`
+                              : "Not connected"}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void api
+                            .openExternalUrl("https://listenbrainz.org/settings/")
+                            .catch(() => {})
+                        }
+                        className="pressable inline-flex items-center gap-1 text-[var(--accent)] hover:underline shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pill-border)] rounded"
+                      >
+                        <span>Get User Token</span>
                         <ExternalLink className="w-3 h-3" />
                       </button>
                     </div>

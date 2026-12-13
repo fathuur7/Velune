@@ -15,6 +15,49 @@ const OP_HANDSHAKE: u32 = 0;
 const OP_FRAME: u32 = 1;
 const OP_CLOSE: u32 = 2;
 
+/// Optional public Discord Application ID for Velune Desktop.
+/// Unset (`None`) until an official Discord Developer Portal app ID is registered and supplied.
+pub const DEFAULT_DISCORD_CLIENT_ID: Option<&str> = None;
+
+#[derive(Debug, Clone)]
+pub struct DiscordPresenceOptions {
+    pub display_mode: String, // "app" | "artist" | "title"
+    pub show_paused: bool,
+    pub show_button: bool,
+}
+
+impl Default for DiscordPresenceOptions {
+    fn default() -> Self {
+        Self {
+            display_mode: "artist".to_string(),
+            show_paused: false,
+            show_button: true,
+        }
+    }
+}
+
+/// Maps Velune's display mode setting to Discord's `status_display_type` enum:
+/// `0` = App name, `1` = State (artist), `2` = Details (track title).
+pub fn parse_status_display_type(mode: &str) -> u8 {
+    match mode.trim().to_ascii_lowercase().as_str() {
+        "artist" | "state" => 1,
+        "title" | "details" | "track" => 2,
+        _ => 0,
+    }
+}
+
+/// Resolves the effective Discord Application ID from user config or built-in default.
+pub fn effective_client_id(custom: &str) -> Option<String> {
+    let trimmed = custom.trim();
+    if is_valid_discord_client_id(trimmed) {
+        return Some(trimmed.to_string());
+    }
+    DEFAULT_DISCORD_CLIENT_ID
+        .map(str::trim)
+        .filter(|id| is_valid_discord_client_id(id))
+        .map(str::to_string)
+}
+
 /// Validates a Discord Application snowflake ID (17-20 ASCII digits).
 pub fn is_valid_discord_client_id(raw: &str) -> bool {
     let trimmed = raw.trim();
@@ -82,11 +125,17 @@ pub fn build_activity_command(
     is_playing: bool,
     position_seconds: f64,
     duration_seconds: f64,
+    options: &DiscordPresenceOptions,
 ) -> Value {
     let activity = match track {
-        Some(t) if is_playing => {
+        Some(t) if is_playing || options.show_paused => {
             let details = clamp_rpc_text(&t.title, "Playing music");
-            let state = clamp_rpc_text(&t.artist_display(), "YouTube Music");
+            let artist_str = t.artist_display();
+            let state = if is_playing {
+                clamp_rpc_text(&artist_str, "YouTube Music")
+            } else {
+                clamp_rpc_text(&format!("Paused · {artist_str}"), "Paused")
+            };
             let large_text = clamp_rpc_text(
                 t.album
                     .as_ref()
@@ -95,30 +144,35 @@ pub fn build_activity_command(
                 "Velune Desktop",
             );
 
-            let now_ms = chrono::Utc::now().timestamp_millis();
-            let pos_ms = (position_seconds.max(0.0) * 1000.0) as i64;
-            let start_ms = now_ms.saturating_sub(pos_ms);
-            let dur_sec = if duration_seconds.is_finite() && duration_seconds > 1.0 {
-                duration_seconds
-            } else {
-                t.duration_seconds.unwrap_or(0) as f64
-            };
+            let status_display_type = parse_status_display_type(&options.display_mode);
 
             let mut act = json!({
                 "type": 2, // ActivityType::Listening
+                "status_display_type": status_display_type,
                 "details": details,
                 "state": state,
                 "instance": false,
             });
 
-            if dur_sec > 1.0 {
-                let end_ms = start_ms + (dur_sec * 1000.0) as i64;
-                act["timestamps"] = json!({
-                    "start": start_ms / 1000,
-                    "end": end_ms / 1000,
-                });
-            } else {
-                act["timestamps"] = json!({ "start": start_ms / 1000 });
+            if is_playing {
+                let now_ms = chrono::Utc::now().timestamp_millis();
+                let pos_ms = (position_seconds.max(0.0) * 1000.0) as i64;
+                let start_ms = now_ms.saturating_sub(pos_ms);
+                let dur_sec = if duration_seconds.is_finite() && duration_seconds > 1.0 {
+                    duration_seconds
+                } else {
+                    t.duration_seconds.unwrap_or(0) as f64
+                };
+
+                if dur_sec > 1.0 {
+                    let end_ms = start_ms + (dur_sec * 1000.0) as i64;
+                    act["timestamps"] = json!({
+                        "start": start_ms / 1000,
+                        "end": end_ms / 1000,
+                    });
+                } else {
+                    act["timestamps"] = json!({ "start": start_ms / 1000 });
+                }
             }
 
             if t.thumbnail.starts_with("https://") {
@@ -128,7 +182,8 @@ pub fn build_activity_command(
                 });
             }
 
-            if !t.video_id.is_empty()
+            if options.show_button
+                && !t.video_id.is_empty()
                 && t.video_id
                     .bytes()
                     .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
@@ -242,6 +297,7 @@ impl DiscordRpcManager {
         is_playing: bool,
         position_seconds: f64,
         duration_seconds: f64,
+        options: DiscordPresenceOptions,
     ) -> DiscordRpcStatus {
         if !enabled {
             self.disconnect().await;
@@ -253,8 +309,7 @@ impl DiscordRpcManager {
             return st;
         }
 
-        let clean_id = client_id.trim().to_string();
-        if !is_valid_discord_client_id(&clean_id) {
+        let Some(clean_id) = effective_client_id(&client_id) else {
             self.disconnect().await;
             let st = DiscordRpcStatus {
                 connected: false,
@@ -262,7 +317,7 @@ impl DiscordRpcManager {
             };
             *self.last_status.lock().await = st.clone();
             return st;
-        }
+        };
 
         let existing = self.inner.lock().await.take();
         let pid = std::process::id();
@@ -274,6 +329,7 @@ impl DiscordRpcManager {
             is_playing,
             position_seconds,
             duration_seconds,
+            &options,
         );
 
         let res = tokio::task::spawn_blocking(move || -> Result<InnerConn, String> {
@@ -321,6 +377,8 @@ impl DiscordRpcManager {
                     connected: true,
                     message: if track.is_some() && is_playing {
                         "Connected — showing active track".to_string()
+                    } else if track.is_some() && options.show_paused {
+                        "Connected — showing paused track".to_string()
                     } else {
                         "Connected — idle".to_string()
                     },
@@ -408,9 +466,11 @@ mod tests {
             is_explicit: false,
         };
 
-        let playing = build_activity_command(42, "n1", Some(&track), true, 30.0, 179.0);
+        let opts = DiscordPresenceOptions::default();
+        let playing = build_activity_command(42, "n1", Some(&track), true, 30.0, 179.0, &opts);
         assert_eq!(playing["cmd"], "SET_ACTIVITY");
         assert_eq!(playing["args"]["activity"]["type"], 2);
+        assert_eq!(playing["args"]["activity"]["status_display_type"], 1);
         assert_eq!(playing["args"]["activity"]["details"], "ELEVEN");
         assert_eq!(playing["args"]["activity"]["state"], "IVE");
         assert_eq!(
@@ -418,7 +478,23 @@ mod tests {
             "https://music.youtube.com/watch?v=0EK_M2taRIM"
         );
 
-        let paused = build_activity_command(42, "n2", Some(&track), false, 30.0, 179.0);
-        assert!(paused["args"]["activity"].is_null());
+        let paused_clear = build_activity_command(42, "n2", Some(&track), false, 30.0, 179.0, &opts);
+        assert!(paused_clear["args"]["activity"].is_null());
+
+        let paused_opts = DiscordPresenceOptions {
+            display_mode: "title".to_string(),
+            show_paused: true,
+            show_button: false,
+        };
+        let paused_shown =
+            build_activity_command(42, "n3", Some(&track), false, 30.0, 179.0, &paused_opts);
+        assert_eq!(paused_shown["args"]["activity"]["status_display_type"], 2);
+        assert_eq!(paused_shown["args"]["activity"]["state"], "Paused · IVE");
+        assert!(paused_shown["args"]["activity"].get("timestamps").is_none());
+        assert!(paused_shown["args"]["activity"].get("buttons").is_none());
+
+        assert_eq!(parse_status_display_type("app"), 0);
+        assert_eq!(parse_status_display_type("artist"), 1);
+        assert_eq!(parse_status_display_type("title"), 2);
     }
 }

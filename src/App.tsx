@@ -12,6 +12,8 @@ import {
   type ArtistDetail,
   type CacheSummary,
   type DiscordRpcStatus,
+  type FriendListenItem,
+  type FriendsActivityFeed,
   type HistoryEntry,
   type HomePageData,
   type ListeningStats,
@@ -44,7 +46,10 @@ import { AudioStudioPanel, QueuePanel } from "./components/RightPanels";
 import { NowPlayingStage } from "./components/NowPlayingStage";
 import { AboutModal } from "./components/AboutModal";
 import { AccountModal } from "./components/AccountModal";
-import { SettingsModal } from "./components/SettingsModal";
+import { SettingsModal, type SettingsTabId } from "./components/SettingsModal";
+import { FriendsView } from "./components/FriendsView";
+import { ShareCardModal } from "./components/ShareCardModal";
+import type { ShareCardKind } from "./utils/shareCards";
 
 interface ToastMessage {
   id: number;
@@ -96,6 +101,9 @@ export default function App() {
   const [cacheSummary, setCacheSummary] = useState<CacheSummary | null>(null);
   const [history, setHistory] = useState<HistoryEntry[]>([]);
   const [stats, setStats] = useState<ListeningStats | null>(null);
+  const [statsRangeDays, setStatsRangeDays] = useState<7 | 30 | null>(null);
+  const statsRangeDaysRef = useRef<7 | 30 | null>(null);
+  statsRangeDaysRef.current = statsRangeDays;
 
   // Playback & Queue state
   const [queue, setQueue] = useState<Track[]>([]);
@@ -113,6 +121,17 @@ export default function App() {
   const [aboutOpen, setAboutOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTabId>("playback");
+  const [shareCard, setShareCard] = useState<{
+    open: boolean;
+    kind: ShareCardKind;
+    activeLyricIndex: number;
+  }>({ open: false, kind: "now_playing", activeLyricIndex: 0 });
+  const [accentRgb, setAccentRgb] = useState("216, 209, 190");
+  const [friendsFeed, setFriendsFeed] = useState<FriendsActivityFeed | null>(null);
+  const [friendsLoading, setFriendsLoading] = useState(false);
+  const [friendsError, setFriendsError] = useState<string | null>(null);
+  const [resolvingFriendId, setResolvingFriendId] = useState<string | null>(null);
   const [account, setAccount] = useState<AccountProfile | null>(null);
   const [ytmSyncData, setYtmSyncData] = useState<YtmSyncResult | null>(null);
   const [ytmSyncing, setYtmSyncing] = useState(false);
@@ -162,6 +181,19 @@ export default function App() {
   const sponsorSegmentsRef = useRef<SponsorSegment[]>([]);
   const skippedSponsorUuidsRef = useRef<Set<string>>(new Set());
   const lastMiniEmitAtRef = useRef(0);
+  const lbScrobbleRef = useRef<{
+    videoId: string;
+    startedAt: number;
+    playedSec: number;
+    sentNowPlaying: boolean;
+    scrobbled: boolean;
+  }>({
+    videoId: "",
+    startedAt: 0,
+    playedSec: 0,
+    sentNowPlaying: false,
+    scrobbled: false,
+  });
   queueRef.current = queue;
   queueIndexRef.current = queueIndex;
   repeatRef.current = repeat;
@@ -362,7 +394,7 @@ export default function App() {
         api.listPlaylists(),
         api.getCacheSummary(),
         api.getHistory(120),
-        api.getListeningStats(),
+        api.getListeningStats(statsRangeDaysRef.current),
       ]);
       setLikedTracks(liked);
       setLikedIds(new Set(liked.map((t) => t.videoId)));
@@ -795,7 +827,112 @@ export default function App() {
     isPlaying,
     settings.discordRpcEnabled,
     settings.discordClientId,
+    settings.discordDisplayMode,
+    settings.discordShowPaused,
+    settings.discordShowButton,
     discordSyncNonce,
+  ]);
+
+  // Automatic ListenBrainz scrobbling: sends `playing_now` immediately and `single`
+  // after >= 50% of track duration (or 4 minutes, minimum 30s) of real playback.
+  useEffect(() => {
+    const vid = currentTrack?.videoId ?? "";
+    if (lbScrobbleRef.current.videoId !== vid) {
+      lbScrobbleRef.current = {
+        videoId: vid,
+        startedAt: Math.floor(Date.now() / 1000),
+        playedSec: 0,
+        sentNowPlaying: false,
+        scrobbled: false,
+      };
+    }
+    if (!settings.listenbrainzEnabled || !settings.listenbrainzToken.trim() || !currentTrack) {
+      return;
+    }
+
+    if (isPlaying && !lbScrobbleRef.current.sentNowPlaying) {
+      lbScrobbleRef.current.sentNowPlaying = true;
+      void api
+        .submitListenBrainzListen({ track: currentTrack, playingNow: true })
+        .catch(() => {});
+    }
+
+    if (!isPlaying) return;
+    const activeTrack = currentTrack;
+    const timer = window.setInterval(() => {
+      const state = lbScrobbleRef.current;
+      if (state.videoId !== activeTrack.videoId || state.scrobbled) return;
+      state.playedSec += 1;
+      const dur = engineRef.current?.getDuration() || activeTrack.durationSeconds || 180;
+      const threshold = Math.min(240, Math.max(30, Math.floor(dur * 0.5)));
+      if (state.playedSec >= threshold) {
+        state.scrobbled = true;
+        void api
+          .submitListenBrainzListen({
+            track: activeTrack,
+            playingNow: false,
+            listenedAt: state.startedAt,
+          })
+          .catch(() => {});
+      }
+    }, 1000);
+
+    return () => window.clearInterval(timer);
+  }, [
+    currentTrack,
+    isPlaying,
+    settings.listenbrainzEnabled,
+    settings.listenbrainzToken,
+  ]);
+
+  // Reload period-filtered listening stats when user changes Stats range
+  const handleChangeStatsRange = useCallback((days: 7 | 30 | null) => {
+    setStatsRangeDays(days);
+    void api
+      .getListeningStats(days)
+      .then(setStats)
+      .catch(() => {});
+  }, []);
+
+  // Load ListenBrainz Friends Activity feed
+  const refreshFriendsFeed = useCallback(async () => {
+    if (!settingsRef.current.listenbrainzEnabled || !settingsRef.current.listenbrainzToken.trim()) {
+      setFriendsFeed(null);
+      setFriendsError(null);
+      return;
+    }
+    setFriendsLoading(true);
+    setFriendsError(null);
+    try {
+      const feed = await api.getListenBrainzFriendsFeed();
+      setFriendsFeed(feed);
+    } catch (err) {
+      setFriendsError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setFriendsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!settings.listenbrainzEnabled || !settings.listenbrainzToken.trim()) {
+      setFriendsFeed(null);
+      setFriendsError(null);
+      return;
+    }
+    if (route.view === "friends" || !friendsFeed) {
+      void refreshFriendsFeed();
+    }
+    if (route.view !== "friends") return;
+    const id = window.setInterval(() => {
+      void refreshFriendsFeed();
+    }, 90_000);
+    return () => window.clearInterval(id);
+  }, [
+    route.view,
+    settings.listenbrainzEnabled,
+    settings.listenbrainzToken,
+    settings.listenbrainzUsername,
+    refreshFriendsFeed,
   ]);
 
   // Broadcast live snapshot to Floating Mini Player whenever key playback state changes
@@ -876,12 +1013,16 @@ export default function App() {
   useEffect(() => {
     if (!settings.dynamicTheme || !paletteThumb || !serverPort || !serverToken) {
       applyTonalPalette();
+      setAccentRgb("216, 209, 190");
       return;
     }
     let cancelled = false;
     const proxied = proxyImageUrl(serverPort, serverToken, paletteThumb);
     void extractTonalPalette(proxied).then((palette) => {
-      if (!cancelled) applyTonalPalette(palette);
+      if (!cancelled) {
+        applyTonalPalette(palette);
+        setAccentRgb(palette.accentRgb.join(", "));
+      }
     });
     return () => {
       cancelled = true;
@@ -1083,7 +1224,8 @@ export default function App() {
       }
 
       if (e.key === "Escape") {
-        if (settingsOpen) setSettingsOpen(false);
+        if (shareCard.open) setShareCard((s) => ({ ...s, open: false }));
+        else if (settingsOpen) setSettingsOpen(false);
         else if (accountOpen) setAccountOpen(false);
         else if (aboutOpen) setAboutOpen(false);
         else if (lyricsOpen) setLyricsOpen(false);
@@ -1115,7 +1257,7 @@ export default function App() {
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [settingsOpen, accountOpen, aboutOpen, lyricsOpen, rightPanel, currentTrack]);
+  }, [shareCard.open, settingsOpen, accountOpen, aboutOpen, lyricsOpen, rightPanel, currentTrack]);
 
   const handleSyncYtmLibrary = useCallback(async () => {
     setYtmSyncing(true);
@@ -1453,6 +1595,7 @@ export default function App() {
           playlists={localPlaylists}
           likedCount={likedIds.size}
           cachedCount={cachedIds.size}
+          friendsLiveCount={(friendsFeed?.items ?? []).filter((i) => i.isPlayingNow).length}
           settingsOpen={settingsOpen}
           onNavigate={navigate}
           onCreatePlaylist={async (name) => {
@@ -1462,7 +1605,10 @@ export default function App() {
             navigate({ view: "local_playlist", playlistId: created.id });
             pushToast(`Created "${created.name}"`, "success");
           }}
-          onOpenSettings={() => setSettingsOpen(true)}
+          onOpenSettings={() => {
+            setSettingsInitialTab("playback");
+            setSettingsOpen(true);
+          }}
           onOpenAbout={() => setAboutOpen(true)}
         />
 
@@ -1500,7 +1646,10 @@ export default function App() {
             onToggleStudio={() =>
               setRightPanel((p) => (p === "studio" ? "none" : "studio"))
             }
-            onOpenSettings={() => setSettingsOpen(true)}
+            onOpenSettings={() => {
+              setSettingsInitialTab("playback");
+              setSettingsOpen(true);
+            }}
             onOpenAccount={() => setAccountOpen(true)}
             onOpenUpdate={() => {
               if (updateInfo?.releaseUrl) {
@@ -1642,6 +1791,57 @@ export default function App() {
             />
           )}
 
+          {route.view === "friends" && (
+            <FriendsView
+              enabled={settings.listenbrainzEnabled}
+              connectedUsername={settings.listenbrainzUsername}
+              feed={friendsFeed}
+              loading={friendsLoading}
+              error={friendsError}
+              resolvingId={resolvingFriendId}
+              serverPort={serverPort}
+              serverToken={serverToken}
+              onRefresh={() => void refreshFriendsFeed()}
+              onPlayFriendItem={async (item: FriendListenItem) => {
+                setResolvingFriendId(item.id);
+                try {
+                  const query = `${item.artistName} ${item.trackName}`.trim();
+                  const res = await api.searchMusic(query, "songs");
+                  let match: Track | null = null;
+                  for (const sec of res.sections) {
+                    const found = sec.items.find(
+                      (bi): bi is Extract<typeof bi, { kind: "song" }> => bi.kind === "song"
+                    );
+                    if (found) {
+                      match = found.track;
+                      break;
+                    }
+                  }
+                  if (match) {
+                    handlePlayTrack(match);
+                    pushToast(`Playing ${match.title} — ${artistNames(match)}`, "info");
+                  } else {
+                    navigate({ view: "search", query, filter: "songs" });
+                    pushToast(`Showing search results for "${item.trackName}"`, "info");
+                  }
+                } catch {
+                  const query = `${item.artistName} ${item.trackName}`.trim();
+                  navigate({ view: "search", query, filter: "songs" });
+                } finally {
+                  setResolvingFriendId(null);
+                }
+              }}
+              onSearchFriendItem={(item: FriendListenItem) => {
+                const query = `${item.artistName} ${item.trackName}`.trim();
+                navigate({ view: "search", query, filter: "songs" });
+              }}
+              onOpenConnectSettings={() => {
+                setSettingsInitialTab("desktop");
+                setSettingsOpen(true);
+              }}
+            />
+          )}
+
           {route.view === "library" && (
             <LibraryView
               tab={route.tab}
@@ -1650,8 +1850,13 @@ export default function App() {
               cacheSummary={cacheSummary}
               history={history}
               stats={stats}
+              statsRangeDays={statsRangeDays}
               actions={trackActions}
               onChangeTab={(tab) => navigate({ view: "library", tab })}
+              onChangeStatsRange={handleChangeStatsRange}
+              onShareRecap={() =>
+                setShareCard({ open: true, kind: "recap", activeLyricIndex: 0 })
+              }
               onOpenLocalPlaylist={(playlistId) =>
                 navigate({ view: "local_playlist", playlistId })
               }
@@ -1676,7 +1881,7 @@ export default function App() {
               onClearHistory={async () => {
                 await api.clearHistory();
                 setHistory([]);
-                setStats(await api.getListeningStats());
+                setStats(await api.getListeningStats(statsRangeDays));
                 pushToast("History cleared", "info");
               }}
             />
@@ -1745,6 +1950,7 @@ export default function App() {
             onUpdateSettings={updateSettings}
             onOpenSettings={() => {
               setRightPanel("none");
+              setSettingsInitialTab("playback");
               setSettingsOpen(true);
             }}
             onClose={() => setRightPanel("none")}
@@ -1863,6 +2069,16 @@ export default function App() {
           updateSettings({ showRomanizedLyrics: !settings.showRomanizedLyrics })
         }
         onChangeVideoQuality={(q) => updateSettings({ videoQuality: q })}
+        onShareTrack={() =>
+          setShareCard({ open: true, kind: "now_playing", activeLyricIndex: 0 })
+        }
+        onShareLyrics={(activeIdx) =>
+          setShareCard({
+            open: true,
+            kind: "lyrics",
+            activeLyricIndex: Math.max(0, activeIdx),
+          })
+        }
         onOpenArtist={(browseId) => navigate({ view: "artist", browseId })}
         onOpenAlbum={(browseId) => navigate({ view: "album", browseId })}
       />
@@ -1870,12 +2086,30 @@ export default function App() {
       {/* Native Desktop Settings Dialog */}
       <SettingsModal
         open={settingsOpen}
+        initialTab={settingsInitialTab}
         settings={settings}
         discordStatus={discordStatus}
         checkingUpdates={checkingUpdates}
         onUpdateSettings={updateSettings}
         onCheckUpdatesNow={() => void runUpdateCheck(true)}
         onClose={() => setSettingsOpen(false)}
+      />
+
+      {/* Shareable Cards Modal (Lyrics Quote, Now Playing, & Listening Recap PNG) */}
+      <ShareCardModal
+        open={shareCard.open}
+        initialKind={shareCard.kind}
+        track={currentTrack}
+        lyricsLines={lyrics?.lines ?? []}
+        activeLyricIndex={shareCard.activeLyricIndex}
+        defaultIncludeRomanization={settings.showRomanizedLyrics}
+        stats={stats}
+        accentRgb={accentRgb}
+        serverPort={serverPort}
+        serverToken={serverToken}
+        username={settings.listenbrainzUsername || account?.handle || account?.name || null}
+        onNotify={(msg) => pushToast(msg, "success")}
+        onClose={() => setShareCard((s) => ({ ...s, open: false }))}
       />
 
       {/* About & Upstream Credits Sheet */}

@@ -185,11 +185,19 @@ export interface TopTrackStat {
   playCount: number;
 }
 
+export interface TopArtistStat {
+  artistName: string;
+  browseId: string | null;
+  playCount: number;
+  thumbnail: string;
+}
+
 export interface ListeningStats {
   totalPlays: number;
   uniqueTracks: number;
   estimatedMinutes: number;
   topTracks: TopTrackStat[];
+  topArtists: TopArtistStat[];
 }
 
 export interface CachedTrackInfo {
@@ -210,6 +218,8 @@ export interface CacheSummary {
   tracks: CachedTrackInfo[];
 }
 
+export type DiscordDisplayMode = "app" | "artist" | "title";
+
 export interface AppSettings {
   volume: number;
   crossfadeSeconds: number;
@@ -229,6 +239,12 @@ export interface AppSettings {
   sponsorBlockEnabled: boolean;
   discordRpcEnabled: boolean;
   discordClientId: string;
+  discordDisplayMode: DiscordDisplayMode;
+  discordShowPaused: boolean;
+  discordShowButton: boolean;
+  listenbrainzEnabled: boolean;
+  listenbrainzToken: string;
+  listenbrainzUsername: string;
   globalHotkeysEnabled: boolean;
   checkUpdates: boolean;
   audioOutputDeviceId: string;
@@ -245,6 +261,33 @@ export interface SponsorSegment {
 export interface DiscordRpcStatus {
   connected: boolean;
   message: string;
+}
+
+export interface ListenBrainzValidation {
+  valid: boolean;
+  username: string | null;
+  message: string;
+}
+
+export interface FriendListenItem {
+  id: string;
+  username: string;
+  trackName: string;
+  artistName: string;
+  releaseName: string | null;
+  listenedAt: number | null;
+  isPlayingNow: boolean;
+  originUrl: string | null;
+  mediaPlayer: string | null;
+  coverUrl: string | null;
+}
+
+export interface FriendsActivityFeed {
+  username: string;
+  followingCount: number;
+  following: string[];
+  items: FriendListenItem[];
+  fetchedAt: number;
 }
 
 export interface UpdateCheckResult {
@@ -317,6 +360,7 @@ export type AppRoute =
   | { view: "playlist"; browseId: string }
   | { view: "artist"; browseId: string }
   | { view: "library"; tab: "liked" | "playlists" | "cache" | "history" }
+  | { view: "friends" }
   | { view: "local_playlist"; playlistId: string };
 
 export const EQ_FREQUENCIES = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000] as const;
@@ -350,6 +394,12 @@ export const DEFAULT_SETTINGS: AppSettings = {
   sponsorBlockEnabled: true,
   discordRpcEnabled: false,
   discordClientId: "",
+  discordDisplayMode: "artist",
+  discordShowPaused: false,
+  discordShowButton: true,
+  listenbrainzEnabled: false,
+  listenbrainzToken: "",
+  listenbrainzUsername: "",
   globalHotkeysEnabled: true,
   checkUpdates: true,
   audioOutputDeviceId: "",

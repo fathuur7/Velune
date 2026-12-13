@@ -9,6 +9,7 @@ import {
   Trash2,
   Search,
   ListMusic,
+  Share2,
 } from "lucide-react";
 import type {
   CacheSummary,
@@ -28,8 +29,11 @@ interface LibraryViewProps {
   cacheSummary: CacheSummary | null;
   history: HistoryEntry[];
   stats: ListeningStats | null;
+  statsRangeDays: 7 | 30 | null;
   actions: TrackActionProps;
   onChangeTab: (tab: "liked" | "playlists" | "cache" | "history") => void;
+  onChangeStatsRange: (days: 7 | 30 | null) => void;
+  onShareRecap: () => void;
   onOpenLocalPlaylist: (playlistId: string) => void;
   onClearUnpinnedCache: () => Promise<void>;
   onRemoveCachedTrack: (videoId: string) => Promise<void>;
@@ -43,8 +47,11 @@ export function LibraryView({
   cacheSummary,
   history,
   stats,
+  statsRangeDays,
   actions,
   onChangeTab,
+  onChangeStatsRange,
+  onShareRecap,
   onOpenLocalPlaylist,
   onClearUnpinnedCache,
   onRemoveCachedTrack,
@@ -63,7 +70,12 @@ export function LibraryView({
   // --- STATS VIEW (modeled directly on Velune Stats.png) ---
   if (tab === "history") {
     const favSong = stats?.topTracks[0] ?? null;
-    const favArtist = favSong?.track.artists[0] ?? null;
+    const topArtistStat = stats?.topArtists?.[0] ?? null;
+    const favArtistName = topArtistStat?.artistName ?? favSong?.track.artists[0]?.name ?? null;
+    const favArtistBrowseId =
+      topArtistStat?.browseId ?? favSong?.track.artists[0]?.browseId ?? null;
+    const favArtistThumb = topArtistStat?.thumbnail || favSong?.track.thumbnail || "";
+    const favArtistPlays = topArtistStat?.playCount ?? favSong?.playCount ?? 0;
     const collageThumbs = (stats?.topTracks ?? [])
       .map((t) => t.track.thumbnail)
       .filter(Boolean)
@@ -76,10 +88,48 @@ export function LibraryView({
         : `${mins} min`;
 
     return (
-      <div className="px-7 pt-2 pb-28 max-w-[1100px] mx-auto space-y-8">
-        <h1 className="font-display text-3xl font-bold tracking-[-0.025em] text-[#f5f5f4]">
-          Stats
-        </h1>
+      <div className="px-7 pt-2 pb-16 max-w-[1100px] mx-auto space-y-8">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <h1 className="font-display text-3xl font-bold tracking-[-0.025em] text-[#f5f5f4]">
+            Stats
+          </h1>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            <div className="inline-flex items-center gap-0.5 p-1 rounded-full bg-[#151514]">
+              {(
+                [
+                  { days: 7 as const, label: "7 Days" },
+                  { days: 30 as const, label: "30 Days" },
+                  { days: null, label: "All Time" },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.label}
+                  type="button"
+                  onClick={() => onChangeStatsRange(opt.days)}
+                  className={`pressable px-3 py-1 rounded-full text-xs font-medium ${
+                    statsRangeDays === opt.days
+                      ? "bg-[var(--pill-bg)] text-[var(--accent)]"
+                      : "text-[#9b9994] hover:text-[#f5f5f4]"
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+
+            {stats && stats.totalPlays > 0 && (
+              <button
+                type="button"
+                onClick={onShareRecap}
+                className="pressable inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-[#f5f5f4] hover:brightness-95 text-[#0b0b0a] text-xs font-semibold"
+              >
+                <Share2 className="w-3.5 h-3.5" />
+                Share Recap
+              </button>
+            )}
+          </div>
+        </div>
 
         {!stats || stats.totalPlays === 0 ? (
           <p className="text-sm text-[#9b9994] py-8">
@@ -89,26 +139,24 @@ export function LibraryView({
           <>
             {/* Velune Stats.png top favorite cards */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-              {favArtist && favSong && (
+              {favArtistName && (
                 <button
                   type="button"
-                  onClick={() =>
-                    favArtist.browseId && actions.onOpenArtist(favArtist.browseId)
-                  }
-                  className="pressable velune-specular flex items-center gap-4 p-4 rounded-2xl bg-[#141413]/90 border border-white/[0.065] hover:bg-[#1c1c1a] hover:border-white/[0.12] text-left"
+                  onClick={() => favArtistBrowseId && actions.onOpenArtist(favArtistBrowseId)}
+                  className="pressable velune-specular flex items-center gap-4 p-4 rounded-2xl bg-[#141413]/90 hover:bg-[#1c1c1a] text-left"
                 >
                   <img
-                    src={favSong.track.thumbnail}
-                    alt={favArtist.name}
+                    src={favArtistThumb}
+                    alt={favArtistName}
                     className="w-16 h-16 rounded-full object-cover shrink-0 bg-[#222220]"
                   />
                   <div className="min-w-0">
                     <div className="text-xs text-[#9b9994]">Your favourite artist</div>
                     <div className="font-display text-xl font-bold text-[#f5f5f4] truncate mt-0.5">
-                      {favArtist.name}
+                      {favArtistName}
                     </div>
                     <div className="text-xs text-[#63615c] mt-0.5 font-num">
-                      {favSong.playCount} plays · {stats.uniqueTracks} unique tracks
+                      {favArtistPlays} plays · {stats.uniqueTracks} unique tracks
                     </div>
                   </div>
                 </button>

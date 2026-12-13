@@ -254,11 +254,22 @@ pub struct TopTrackStat {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct TopArtistStat {
+    pub artist_name: String,
+    pub browse_id: Option<String>,
+    pub play_count: u32,
+    pub thumbnail: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ListeningStats {
     pub total_plays: u64,
     pub unique_tracks: u64,
     pub estimated_minutes: u64,
     pub top_tracks: Vec<TopTrackStat>,
+    #[serde(default)]
+    pub top_artists: Vec<TopArtistStat>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -291,6 +302,10 @@ fn default_video_quality() -> u32 {
     1080
 }
 
+fn default_discord_display_mode() -> String {
+    "artist".to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppSettings {
@@ -317,6 +332,18 @@ pub struct AppSettings {
     pub discord_rpc_enabled: bool,
     #[serde(default)]
     pub discord_client_id: String,
+    #[serde(default = "default_discord_display_mode")]
+    pub discord_display_mode: String, // "app" | "artist" | "title"
+    #[serde(default)]
+    pub discord_show_paused: bool,
+    #[serde(default = "default_true")]
+    pub discord_show_button: bool,
+    #[serde(default)]
+    pub listenbrainz_enabled: bool,
+    #[serde(default)]
+    pub listenbrainz_token: String,
+    #[serde(default)]
+    pub listenbrainz_username: String,
     #[serde(default = "default_true")]
     pub global_hotkeys_enabled: bool,
     #[serde(default = "default_true")]
@@ -348,6 +375,12 @@ impl Default for AppSettings {
             sponsor_block_enabled: true,
             discord_rpc_enabled: false,
             discord_client_id: String::new(),
+            discord_display_mode: default_discord_display_mode(),
+            discord_show_paused: false,
+            discord_show_button: true,
+            listenbrainz_enabled: false,
+            listenbrainz_token: String::new(),
+            listenbrainz_username: String::new(),
             global_hotkeys_enabled: true,
             check_updates: true,
             audio_output_device_id: String::new(),
@@ -400,6 +433,39 @@ pub struct SponsorSegment {
 pub struct DiscordRpcStatus {
     pub connected: bool,
     pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ListenBrainzValidation {
+    pub valid: bool,
+    pub username: Option<String>,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FriendListenItem {
+    pub id: String,
+    pub username: String,
+    pub track_name: String,
+    pub artist_name: String,
+    pub release_name: Option<String>,
+    pub listened_at: Option<i64>,
+    pub is_playing_now: bool,
+    pub origin_url: Option<String>,
+    pub media_player: Option<String>,
+    pub cover_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FriendsActivityFeed {
+    pub username: String,
+    pub following_count: usize,
+    pub following: Vec<String>,
+    pub items: Vec<FriendListenItem>,
+    pub fetched_at: i64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

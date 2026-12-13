@@ -728,13 +728,14 @@ async fn handle_image_proxy(
         return (StatusCode::UNAUTHORIZED, "Invalid or missing session token").into_response();
     }
 
-    // Restrict strictly to YouTube / Google album art and account avatar hosts
+    // Restrict strictly to YouTube / Google album art, account avatars, and Cover Art Archive
     let allowed = [
         "https://lh3.googleusercontent.com/",
         "https://yt3.googleusercontent.com/",
         "https://i.ytimg.com/",
         "https://yt3.ggpht.com/",
         "https://music.youtube.com/",
+        "https://coverartarchive.org/",
     ];
     if !allowed.iter().any(|prefix| q.url.starts_with(prefix)) {
         return (StatusCode::FORBIDDEN, "Image host not permitted").into_response();

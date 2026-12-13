@@ -8,8 +8,10 @@ import type {
   CachedTrackInfo,
   CacheSummary,
   DiscordRpcStatus,
+  FriendsActivityFeed,
   HistoryEntry,
   HomePageData,
+  ListenBrainzValidation,
   ListeningStats,
   LocalPlaylist,
   LocalPlaylistDetail,
@@ -101,7 +103,8 @@ export const api = {
   recordPlay: (track: Track) => invoke<void>("record_play", { track }),
   getHistory: (limit = 100) => invoke<HistoryEntry[]>("get_history", { limit }),
   clearHistory: () => invoke<void>("clear_history"),
-  getListeningStats: () => invoke<ListeningStats>("get_listening_stats"),
+  getListeningStats: (days?: number | null) =>
+    invoke<ListeningStats>("get_listening_stats", { days: days ?? null }),
   saveSettings: (settings: AppSettings) => invoke<void>("save_settings", { settings }),
   saveQueueState: (queue: PersistedQueue) => invoke<void>("save_queue_state", { queue }),
   setTrayTooltip: (tooltip: string) => invoke<void>("set_tray_tooltip", { tooltip }),
@@ -115,6 +118,22 @@ export const api = {
     durationSeconds: number;
   }) => invoke<DiscordRpcStatus>("update_discord_presence", params),
   getDiscordRpcStatus: () => invoke<DiscordRpcStatus>("get_discord_rpc_status"),
+  validateListenBrainzToken: (token: string) =>
+    invoke<ListenBrainzValidation>("validate_listenbrainz_token", { token }),
+  submitListenBrainzListen: (params: {
+    track: Track;
+    playingNow: boolean;
+    listenedAt?: number | null;
+  }) =>
+    invoke<void>("submit_listenbrainz_listen", {
+      track: params.track,
+      playingNow: params.playingNow,
+      listenedAt: params.listenedAt ?? null,
+    }),
+  getListenBrainzFriendsFeed: () =>
+    invoke<FriendsActivityFeed>("get_listenbrainz_friends_feed"),
+  saveShareCardPng: (filename: string, pngBase64: string) =>
+    invoke<string>("save_share_card_png", { filename, pngBase64 }),
   checkForUpdates: () => invoke<UpdateCheckResult>("check_for_updates"),
   openExternalUrl: (url: string) => invoke<void>("open_external_url", { url }),
   toggleMiniPlayer: () => invoke<boolean>("toggle_mini_player"),

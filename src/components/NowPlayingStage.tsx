@@ -24,6 +24,8 @@ import {
   Minimize2,
   X,
   Languages,
+  Share2,
+  Quote,
 } from "lucide-react";
 import type {
   LyricsData,
@@ -82,6 +84,8 @@ interface NowPlayingStageProps {
   onToggleRomanized: () => void;
   onChangeVideoQuality: (quality: 480 | 720 | 1080) => void;
   onVideoResolved?: (videoId: string | null) => void;
+  onShareTrack?: () => void;
+  onShareLyrics?: (activeLineIndex: number) => void;
   onOpenArtist: (browseId: string) => void;
   onOpenAlbum: (browseId: string) => void;
 }
@@ -147,6 +151,8 @@ export function NowPlayingStage({
   onToggleRomanized,
   onChangeVideoQuality,
   onVideoResolved,
+  onShareTrack,
+  onShareLyrics,
   onOpenArtist,
   onOpenAlbum,
 }: NowPlayingStageProps) {
@@ -859,6 +865,16 @@ export function NowPlayingStage({
                 </div>
 
                 <div className="flex items-center gap-1 shrink-0 pt-0.5">
+                  {onShareTrack && (
+                    <button
+                      type="button"
+                      onClick={onShareTrack}
+                      className="pressable p-2 rounded-full text-white/70 hover:text-white hover:bg-white/[0.1]"
+                      title="Share track card (PNG)"
+                    >
+                      <Share2 className="w-[18px] h-[18px]" />
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={onDownload}
@@ -1052,6 +1068,18 @@ export function NowPlayingStage({
               </div>
 
               <div className="flex items-center gap-2">
+                {onShareLyrics && lyrics && lyrics.lines.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => onShareLyrics(activeLineIndex)}
+                    className="pressable inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium border bg-black/20 text-white/75 hover:text-white hover:bg-white/[0.15] border-white/[0.08] transition-colors"
+                    title="Create shareable lyrics quote PNG"
+                  >
+                    <Quote className="w-3.5 h-3.5" />
+                    <span>Share quote</span>
+                  </button>
+                )}
+
                 {hasRomanizedLines && (
                   <button
                     type="button"

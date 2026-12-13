@@ -1,7 +1,7 @@
 use crate::models::{
     AlbumRef, AppSettings, ArtistRef, CacheSummary, CachedTrackInfo, HistoryEntry, ListeningStats,
-    LocalPlaylist, LocalPlaylistDetail, LyricsData, PersistedQueue, SponsorSegment, TopTrackStat,
-    Track,
+    LocalPlaylist, LocalPlaylistDetail, LyricsData, PersistedQueue, SponsorSegment, TopArtistStat,
+    TopTrackStat, Track,
 };
 use chrono::Utc;
 use rusqlite::{params, Connection, OptionalExtension};
@@ -552,19 +552,32 @@ impl Database {
     }
 
     pub fn get_listening_stats(&self) -> Result<ListeningStats, DbError> {
+        self.get_listening_stats_range(None)
+    }
+
+    pub fn get_listening_stats_range(&self, days: Option<u32>) -> Result<ListeningStats, DbError> {
         let conn = self.lock()?;
-        let total_plays: u64 =
-            conn.query_row("SELECT COUNT(*) FROM play_history", [], |r| r.get(0))?;
+        let cutoff: i64 = match days {
+            Some(d) if d > 0 => Utc::now().timestamp() - (d as i64).saturating_mul(86_400),
+            _ => 0,
+        };
+
+        let total_plays: u64 = conn.query_row(
+            "SELECT COUNT(*) FROM play_history WHERE played_at >= ?1",
+            params![cutoff],
+            |r| r.get(0),
+        )?;
         let unique_tracks: u64 = conn.query_row(
-            "SELECT COUNT(DISTINCT video_id) FROM play_history",
-            [],
+            "SELECT COUNT(DISTINCT video_id) FROM play_history WHERE played_at >= ?1",
+            params![cutoff],
             |r| r.get(0),
         )?;
         let total_seconds: u64 = conn.query_row(
             "SELECT COALESCE(SUM(COALESCE(t.duration_seconds, 210)), 0)
              FROM play_history h
-             JOIN tracks t ON t.video_id = h.video_id",
-            [],
+             JOIN tracks t ON t.video_id = h.video_id
+             WHERE h.played_at >= ?1",
+            params![cutoff],
             |r| r.get(0),
         )?;
 
@@ -573,11 +586,12 @@ impl Database {
                     t.video_id, t.title, t.artists_json, t.album_json, t.duration_seconds, t.thumbnail, t.is_explicit
              FROM play_history h
              JOIN tracks t ON t.video_id = h.video_id
+             WHERE h.played_at >= ?1
              GROUP BY h.video_id
              ORDER BY plays DESC, MAX(h.played_at) DESC
              LIMIT 12",
         )?;
-        let rows = stmt.query_map([], |r| {
+        let rows = stmt.query_map(params![cutoff], |r| {
             let play_count: u32 = r.get(0)?;
             let track = Self::row_to_track(
                 r.get(1)?,
@@ -595,11 +609,64 @@ impl Database {
             top_tracks.push(r?);
         }
 
+        // Aggregate top artists across all plays in the selected range
+        let mut artist_stmt = conn.prepare(
+            "SELECT COUNT(h.id) AS plays, t.artists_json, t.thumbnail
+             FROM play_history h
+             JOIN tracks t ON t.video_id = h.video_id
+             WHERE h.played_at >= ?1
+             GROUP BY h.video_id
+             ORDER BY plays DESC, MAX(h.played_at) DESC",
+        )?;
+        let artist_rows = artist_stmt.query_map(params![cutoff], |r| {
+            Ok((
+                r.get::<_, u32>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+            ))
+        })?;
+        let mut artist_map: std::collections::HashMap<String, TopArtistStat> =
+            std::collections::HashMap::new();
+        for row in artist_rows {
+            let (plays, artists_json, thumb) = row?;
+            let artists: Vec<ArtistRef> =
+                serde_json::from_str(&artists_json).unwrap_or_default();
+            let Some(primary) = artists.first() else {
+                continue;
+            };
+            let clean_name = primary.name.trim();
+            if clean_name.is_empty() {
+                continue;
+            }
+            let key = clean_name.to_lowercase();
+            let entry = artist_map.entry(key).or_insert_with(|| TopArtistStat {
+                artist_name: clean_name.to_string(),
+                browse_id: primary.browse_id.clone(),
+                play_count: 0,
+                thumbnail: thumb.clone(),
+            });
+            entry.play_count = entry.play_count.saturating_add(plays);
+            if entry.browse_id.is_none() && primary.browse_id.is_some() {
+                entry.browse_id = primary.browse_id.clone();
+            }
+            if entry.thumbnail.is_empty() && !thumb.is_empty() {
+                entry.thumbnail = thumb;
+            }
+        }
+        let mut top_artists: Vec<TopArtistStat> = artist_map.into_values().collect();
+        top_artists.sort_by(|a, b| {
+            b.play_count
+                .cmp(&a.play_count)
+                .then_with(|| a.artist_name.cmp(&b.artist_name))
+        });
+        top_artists.truncate(8);
+
         Ok(ListeningStats {
             total_plays,
             unique_tracks,
             estimated_minutes: total_seconds / 60,
             top_tracks,
+            top_artists,
         })
     }
 
@@ -1044,6 +1111,12 @@ mod tests {
         assert_eq!(stats.unique_tracks, 2);
         assert_eq!(stats.top_tracks[0].track.video_id, "vid1");
         assert_eq!(stats.top_tracks[0].play_count, 2);
+        assert_eq!(stats.top_artists.len(), 1);
+        assert_eq!(stats.top_artists[0].artist_name, "Nujabes");
+        assert_eq!(stats.top_artists[0].play_count, 3);
+
+        let weekly = db.get_listening_stats_range(Some(7)).unwrap();
+        assert_eq!(weekly.total_plays, 3);
 
         // Settings
         let mut s = AppSettings::default();

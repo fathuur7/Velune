@@ -13,6 +13,7 @@ import {
   ListMusic,
   Info,
   Settings,
+  Users,
 } from "lucide-react";
 import type { AppRoute, LocalPlaylist } from "../types/music";
 import { VeluneMark } from "./CustomControls";
@@ -22,6 +23,7 @@ interface SidebarProps {
   playlists: LocalPlaylist[];
   likedCount: number;
   cachedCount: number;
+  friendsLiveCount?: number;
   settingsOpen?: boolean;
   onNavigate: (route: AppRoute) => void;
   onCreatePlaylist: (name: string) => Promise<void>;
@@ -34,6 +36,7 @@ export function Sidebar({
   playlists,
   likedCount,
   cachedCount,
+  friendsLiveCount = 0,
   settingsOpen = false,
   onNavigate,
   onCreatePlaylist,
@@ -236,6 +239,30 @@ export function Sidebar({
               />
               History
             </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onNavigate({ view: "friends" })}
+            aria-current={route.view === "friends" ? "page" : undefined}
+            className={navClass(route.view === "friends")}
+          >
+            {route.view === "friends" && activeBar}
+            <span className="flex items-center gap-3">
+              <Users
+                className={`w-[16.5px] h-[16.5px] ${
+                  route.view === "friends" ? "text-[var(--accent)]" : ""
+                }`}
+                strokeWidth={1.85}
+              />
+              Friends
+            </span>
+            {friendsLiveCount > 0 && (
+              <span className="inline-flex items-center gap-1 font-num text-[11px] text-emerald-400">
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                {friendsLiveCount}
+              </span>
+            )}
           </button>
         </nav>
       </div>

@@ -5,6 +5,7 @@ mod discord_rpc;
 mod hotkeys;
 mod http_client;
 mod innertube;
+mod listenbrainz;
 mod lyrics;
 mod models;
 mod romanize;
@@ -18,17 +19,18 @@ use crate::cache_server::{
     start_media_server, MediaServerState,
 };
 use crate::db::Database;
-use crate::discord_rpc::DiscordRpcManager;
+use crate::discord_rpc::{DiscordPresenceOptions, DiscordRpcManager};
 use crate::hotkeys::GlobalHotkeyManager;
 use crate::http_client::build_http_client;
 use crate::innertube::InnerTubeClient;
 use crate::lyrics::LyricsService;
 use crate::models::{
     AccountProfile, AlbumDetail, AppSettings, ArtistDetail, BackendBootstrap, CacheSummary,
-    CachedTrackInfo, DiscordRpcStatus, HistoryEntry, HomePageData, ListeningStats, LocalPlaylist,
-    LocalPlaylistDetail, LyricsData, PersistedQueue, PlaylistContinuationData, PlaylistDetail,
-    ResolvedStreamInfo, ResolvedVideoInfo, SearchPageData, SearchSuggestionsData, SponsorSegment,
-    Track, UpNextData, UpdateCheckResult, YtmSyncResult,
+    CachedTrackInfo, DiscordRpcStatus, FriendsActivityFeed, HistoryEntry, HomePageData,
+    ListenBrainzValidation, ListeningStats, LocalPlaylist, LocalPlaylistDetail, LyricsData,
+    PersistedQueue, PlaylistContinuationData, PlaylistDetail, ResolvedStreamInfo,
+    ResolvedVideoInfo, SearchPageData, SearchSuggestionsData, SponsorSegment, Track, UpNextData,
+    UpdateCheckResult, YtmSyncResult,
 };
 use crate::stream_resolver::StreamResolver;
 use chrono::Utc;
@@ -752,8 +754,14 @@ async fn clear_history(state: State<'_, AppState>) -> Result<(), String> {
 }
 
 #[tauri::command]
-async fn get_listening_stats(state: State<'_, AppState>) -> Result<ListeningStats, String> {
-    state.db.get_listening_stats().map_err(|e| e.to_string())
+async fn get_listening_stats(
+    state: State<'_, AppState>,
+    days: Option<u32>,
+) -> Result<ListeningStats, String> {
+    state
+        .db
+        .get_listening_stats_range(days)
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -804,6 +812,11 @@ async fn update_discord_presence(
     duration_seconds: f64,
 ) -> Result<DiscordRpcStatus, String> {
     let settings = state.db.load_settings().unwrap_or_default();
+    let options = DiscordPresenceOptions {
+        display_mode: settings.discord_display_mode,
+        show_paused: settings.discord_show_paused,
+        show_button: settings.discord_show_button,
+    };
     Ok(state
         .discord_rpc
         .update_presence(
@@ -813,6 +826,7 @@ async fn update_discord_presence(
             is_playing,
             position_seconds,
             duration_seconds,
+            options,
         )
         .await)
 }
@@ -820,6 +834,146 @@ async fn update_discord_presence(
 #[tauri::command]
 async fn get_discord_rpc_status(state: State<'_, AppState>) -> Result<DiscordRpcStatus, String> {
     Ok(state.discord_rpc.status().await)
+}
+
+#[tauri::command]
+async fn validate_listenbrainz_token(
+    state: State<'_, AppState>,
+    token: String,
+) -> Result<ListenBrainzValidation, String> {
+    listenbrainz::validate_token(&state.http, &token).await
+}
+
+#[tauri::command]
+async fn submit_listenbrainz_listen(
+    state: State<'_, AppState>,
+    track: Track,
+    playing_now: bool,
+    listened_at: Option<i64>,
+) -> Result<(), String> {
+    let settings = state.db.load_settings().unwrap_or_default();
+    if !settings.listenbrainz_enabled || settings.listenbrainz_token.trim().is_empty() {
+        return Ok(());
+    }
+    listenbrainz::submit_listen(
+        &state.http,
+        &settings.listenbrainz_token,
+        &track,
+        playing_now,
+        listened_at,
+    )
+    .await
+}
+
+#[tauri::command]
+async fn get_listenbrainz_friends_feed(
+    state: State<'_, AppState>,
+) -> Result<FriendsActivityFeed, String> {
+    let settings = state.db.load_settings().unwrap_or_default();
+    if !settings.listenbrainz_enabled || settings.listenbrainz_token.trim().is_empty() {
+        return Err("Connect your ListenBrainz token in Settings first".to_string());
+    }
+    let mut username = settings.listenbrainz_username.trim().to_string();
+    if username.is_empty() {
+        let check = listenbrainz::validate_token(&state.http, &settings.listenbrainz_token).await?;
+        if !check.valid {
+            return Err(check.message);
+        }
+        username = check.username.unwrap_or_default();
+        if !username.is_empty() {
+            let mut updated = settings.clone();
+            updated.listenbrainz_username = username.clone();
+            let _ = state.db.save_settings(&updated);
+        }
+    }
+    listenbrainz::fetch_friends_activity(&state.http, &settings.listenbrainz_token, &username).await
+}
+
+fn decode_base64_standard(input: &str) -> Result<Vec<u8>, String> {
+    let clean: Vec<u8> = input
+        .bytes()
+        .filter(|b| !b.is_ascii_whitespace())
+        .collect();
+    if clean.is_empty() || clean.len() % 4 != 0 {
+        return Err("Invalid base64 payload length".to_string());
+    }
+    let val = |b: u8| -> Result<u8, String> {
+        match b {
+            b'A'..=b'Z' => Ok(b - b'A'),
+            b'a'..=b'z' => Ok(b - b'a' + 26),
+            b'0'..=b'9' => Ok(b - b'0' + 52),
+            b'+' => Ok(62),
+            b'/' => Ok(63),
+            _ => Err("Invalid base64 character".to_string()),
+        }
+    };
+    let mut out = Vec::with_capacity((clean.len() / 4) * 3);
+    for chunk in clean.chunks_exact(4) {
+        let a = val(chunk[0])?;
+        let b = val(chunk[1])?;
+        out.push((a << 2) | (b >> 4));
+        if chunk[2] != b'=' {
+            let c = val(chunk[2])?;
+            out.push((b << 4) | (c >> 2));
+            if chunk[3] != b'=' {
+                let d = val(chunk[3])?;
+                out.push((c << 6) | d);
+            }
+        }
+    }
+    Ok(out)
+}
+
+#[tauri::command]
+async fn save_share_card_png(filename: String, png_base64: String) -> Result<String, String> {
+    const MAX_PNG_BYTES: usize = 16 * 1024 * 1024;
+    let stripped = png_base64
+        .trim()
+        .strip_prefix("data:image/png;base64,")
+        .unwrap_or(png_base64.trim());
+    let bytes = decode_base64_standard(stripped)?;
+    if bytes.len() < 8 || bytes.len() > MAX_PNG_BYTES {
+        return Err("PNG image size out of bounds".to_string());
+    }
+    if &bytes[..8] != b"\x89PNG\r\n\x1a\n" {
+        return Err("Payload is not a valid PNG image".to_string());
+    }
+
+    let safe_stem: String = filename
+        .trim()
+        .strip_suffix(".png")
+        .unwrap_or(filename.trim())
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '-'
+            }
+        })
+        .take(64)
+        .collect();
+    let final_stem = if safe_stem.trim_matches('-').is_empty() {
+        format!("velune-card-{}", Utc::now().timestamp())
+    } else {
+        safe_stem.trim_matches('-').to_string()
+    };
+
+    let base_dir = dirs::picture_dir()
+        .or_else(dirs::download_dir)
+        .or_else(dirs::home_dir)
+        .ok_or_else(|| "Could not locate Pictures or Downloads folder".to_string())?;
+    let target_dir = base_dir.join("Velune");
+    std::fs::create_dir_all(&target_dir)
+        .map_err(|e| format!("Failed to create folder {}: {e}", target_dir.display()))?;
+
+    let mut path = target_dir.join(format!("{final_stem}.png"));
+    if path.exists() {
+        path = target_dir.join(format!("{final_stem}-{}.png", Utc::now().timestamp()));
+    }
+    std::fs::write(&path, &bytes)
+        .map_err(|e| format!("Failed to write PNG {}: {e}", path.display()))?;
+    Ok(path.to_string_lossy().to_string())
 }
 
 #[tauri::command]
@@ -831,7 +985,8 @@ async fn check_for_updates(state: State<'_, AppState>) -> Result<UpdateCheckResu
 fn open_external_url(url: String) -> Result<(), String> {
     let trimmed = url.trim();
     let allowed = trimmed.starts_with("https://github.com/fathuur7/Velune")
-        || trimmed.starts_with("https://discord.com/developers/applications");
+        || trimmed.starts_with("https://discord.com/developers/applications")
+        || trimmed.starts_with("https://listenbrainz.org/");
     if !allowed || trimmed.chars().any(|c| c.is_control() || c.is_whitespace()) {
         return Err("URL is not in Velune's allowed external destinations".to_string());
     }
@@ -1229,6 +1384,10 @@ pub fn run() {
             get_sponsor_segments,
             update_discord_presence,
             get_discord_rpc_status,
+            validate_listenbrainz_token,
+            submit_listenbrainz_listen,
+            get_listenbrainz_friends_feed,
+            save_share_card_png,
             check_for_updates,
             open_external_url,
             toggle_mini_player,
@@ -1249,6 +1408,20 @@ pub fn run() {
         );
         error!("{msg}");
         show_fatal_error_dialog("Velune — Runtime Error", &msg);
+    }
+}
+
+#[cfg(test)]
+mod share_card_tests {
+    use super::*;
+
+    #[test]
+    fn decodes_valid_base64_png_header_and_rejects_invalid() {
+        // 8-byte PNG signature encoded in standard base64
+        let decoded = decode_base64_standard("iVBORw0KGgo=").unwrap();
+        assert_eq!(&decoded, b"\x89PNG\r\n\x1a\n");
+        assert!(decode_base64_standard("not-valid!").is_err());
+        assert!(decode_base64_standard("").is_err());
     }
 }
 
