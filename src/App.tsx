@@ -1811,6 +1811,7 @@ export default function App() {
         preferredProvider={settings.preferredLyricsProvider}
         offsetMs={settings.lyricsOffsetMs}
         showRomanized={settings.showRomanizedLyrics}
+        videoQuality={settings.videoQuality}
         isLiked={currentTrack ? likedIds.has(currentTrack.videoId) : false}
         isPinned={currentTrack ? pinnedIds.has(currentTrack.videoId) : false}
         isDownloading={currentTrack ? downloadingIds.has(currentTrack.videoId) : false}
@@ -1848,6 +1849,7 @@ export default function App() {
         onToggleRomanized={() =>
           updateSettings({ showRomanizedLyrics: !settings.showRomanizedLyrics })
         }
+        onChangeVideoQuality={(q) => updateSettings({ videoQuality: q })}
         onOpenArtist={(browseId) => navigate({ view: "artist", browseId })}
         onOpenAlbum={(browseId) => navigate({ view: "album", browseId })}
       />

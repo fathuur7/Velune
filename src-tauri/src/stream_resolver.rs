@@ -156,6 +156,10 @@ impl StreamResolver {
         ))
     }
 
+    pub fn video_cache_key(video_id: &str, max_height: u32) -> String {
+        format!("{video_id}@{max_height}")
+    }
+
     /// Resolves a playable YouTube video stream for `track`.
     /// - If `track.video_id` is already a real video (OMV/UGC, non-square), uses it directly for exact lip-sync.
     /// - If `track.video_id` is a static Art Track (ATV), resolves YouTube Music's official MV counterpart
@@ -205,7 +209,7 @@ impl StreamResolver {
                         self.video_memory_cache
                             .write()
                             .await
-                            .insert(track.video_id.clone(), stream.clone());
+                            .insert(Self::video_cache_key(&track.video_id, max_height), stream.clone());
                         self.counterpart_cache
                             .write()
                             .await
@@ -274,9 +278,10 @@ impl StreamResolver {
         max_height: u32,
         force_refresh: bool,
     ) -> Result<UpstreamVideoStream, StreamResolveError> {
+        let cache_key = Self::video_cache_key(video_id, max_height);
         if !force_refresh {
             let guard = self.video_memory_cache.read().await;
-            if let Some(entry) = guard.get(video_id) {
+            if let Some(entry) = guard.get(&cache_key) {
                 if entry.resolved_at.elapsed() < Duration::from_secs(45 * 60) {
                     return Ok(entry.clone());
                 }
@@ -310,7 +315,7 @@ impl StreamResolver {
                         self.video_memory_cache
                             .write()
                             .await
-                            .insert(video_id.to_string(), stream.clone());
+                            .insert(cache_key.clone(), stream.clone());
                         return Ok(stream);
                     } else {
                         last_error = "InnerTube video stream probe rejected by CDN".to_string();
@@ -334,7 +339,7 @@ impl StreamResolver {
                     self.video_memory_cache
                         .write()
                         .await
-                        .insert(video_id.to_string(), stream.clone());
+                        .insert(cache_key, stream.clone());
                     return Ok(stream);
                 }
                 Err(err) => {

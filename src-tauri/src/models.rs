@@ -287,6 +287,10 @@ fn default_true() -> bool {
     true
 }
 
+fn default_video_quality() -> u32 {
+    1080
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppSettings {
@@ -321,6 +325,8 @@ pub struct AppSettings {
     pub audio_output_device_id: String,
     #[serde(default = "default_true")]
     pub show_pixel_companion: bool,
+    #[serde(default = "default_video_quality")]
+    pub video_quality: u32,
 }
 
 impl Default for AppSettings {
@@ -348,6 +354,7 @@ impl Default for AppSettings {
             check_updates: true,
             audio_output_device_id: String::new(),
             show_pixel_companion: true,
+            video_quality: 1080,
         }
     }
 }

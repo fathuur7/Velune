@@ -233,6 +233,7 @@ export interface AppSettings {
   checkUpdates: boolean;
   audioOutputDeviceId: string;
   showPixelCompanion: boolean;
+  videoQuality: 480 | 720 | 1080;
 }
 
 export interface SponsorSegment {
@@ -354,4 +355,5 @@ export const DEFAULT_SETTINGS: AppSettings = {
   checkUpdates: true,
   audioOutputDeviceId: "",
   showPixelCompanion: true,
+  videoQuality: 1080,
 };

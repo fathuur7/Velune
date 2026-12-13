@@ -2574,6 +2574,47 @@ mod tests {
     }
 
     #[test]
+    fn picks_best_1080p_h264_video_format() {
+        let formats = vec![
+            json!({
+                "url": "https://cdn.example/2160vp9.webm",
+                "mimeType": "video/webm; codecs=\"vp9\"",
+                "width": 3840,
+                "height": 2160,
+                "averageBitrate": 17_000_000
+            }),
+            json!({
+                "url": "https://cdn.example/1080vp9.webm",
+                "mimeType": "video/webm; codecs=\"vp9\"",
+                "width": 1920,
+                "height": 1080,
+                "averageBitrate": 2_700_000
+            }),
+            json!({
+                "url": "https://cdn.example/1080h264.mp4",
+                "mimeType": "video/mp4; codecs=\"avc1.640028\"",
+                "width": 1920,
+                "height": 1080,
+                "fps": 24,
+                "averageBitrate": 4_300_000
+            }),
+            json!({
+                "url": "https://cdn.example/720h264.mp4",
+                "mimeType": "video/mp4; codecs=\"avc1.4D401F\"",
+                "width": 1280,
+                "height": 720,
+                "averageBitrate": 2_300_000
+            }),
+        ];
+
+        let best = pick_best_direct_video_format(&formats, 1080, Some(201))
+            .expect("should pick 1080p H.264 video");
+        assert_eq!(best.url, "https://cdn.example/1080h264.mp4");
+        assert_eq!(best.height, Some(1080));
+        assert_eq!(best.width, Some(1920));
+    }
+
+    #[test]
     fn extracts_mv_counterpart_from_next_wrapper() {
         let sample = json!({
             "contents": {

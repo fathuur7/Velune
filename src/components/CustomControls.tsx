@@ -487,7 +487,7 @@ export function VeluneScrubber({
           onSeek(Math.max(0, value - 5));
         }
       }}
-      className={`group relative w-full select-none touch-none flex items-center ${
+      className={`group relative w-full select-none touch-none flex items-center rounded-lg outline-none focus-visible:ring-1 focus-visible:ring-[var(--pill-border)] ${
         tall ? "h-8" : "h-[22px]"
       } ${disabled ? "opacity-35 cursor-default" : "cursor-pointer"}`}
     >

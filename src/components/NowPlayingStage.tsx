@@ -60,6 +60,7 @@ interface NowPlayingStageProps {
   preferredProvider: string;
   offsetMs: number;
   showRomanized: boolean;
+  videoQuality: 480 | 720 | 1080;
   isLiked: boolean;
   isPinned: boolean;
   isDownloading: boolean;
@@ -79,6 +80,7 @@ interface NowPlayingStageProps {
   onChangeProvider: (provider: string) => void;
   onChangeOffsetMs: (offsetMs: number) => void;
   onToggleRomanized: () => void;
+  onChangeVideoQuality: (quality: 480 | 720 | 1080) => void;
   onVideoResolved?: (videoId: string | null) => void;
   onOpenArtist: (browseId: string) => void;
   onOpenAlbum: (browseId: string) => void;
@@ -123,6 +125,7 @@ export function NowPlayingStage({
   preferredProvider,
   offsetMs,
   showRomanized,
+  videoQuality,
   isLiked,
   isPinned,
   isDownloading,
@@ -142,6 +145,7 @@ export function NowPlayingStage({
   onChangeProvider,
   onChangeOffsetMs,
   onToggleRomanized,
+  onChangeVideoQuality,
   onVideoResolved,
   onOpenArtist,
   onOpenAlbum,
@@ -224,7 +228,7 @@ export function NowPlayingStage({
     setVideoOffsetMs(0);
 
     void api
-      .resolveTrackVideo(track, 720)
+      .resolveTrackVideo(track, videoQuality)
       .then((info) => {
         if (!cancelled) {
           setVideoInfo(info);
@@ -258,7 +262,7 @@ export function NowPlayingStage({
     return () => {
       cancelled = true;
     };
-  }, [open, mediaMode, track?.videoId, videoRetrySeq]);
+  }, [open, mediaMode, track?.videoId, videoQuality, videoRetrySeq]);
 
   // Explicitly release hardware video decoder & stream when unmounting or leaving Video mode.
   // Capture `v` in the effect body so the previous render's cleanup never strips `src` off a newly mounted <video>.
@@ -676,6 +680,31 @@ export function NowPlayingStage({
                     </div>
                   )}
 
+                  {/* Subtle bottom-left hover quality switcher (480p / 720p / 1080p) */}
+                  {videoInfo && !videoError && (
+                    <div className="pointer-events-none absolute left-3 bottom-3 opacity-0 group-hover:opacity-100 transition-opacity duration-200">
+                      <div className="pointer-events-auto inline-flex items-center gap-0.5 p-0.5 rounded-full bg-black/70 border border-white/10 text-[11px] font-num">
+                        {([480, 720, 1080] as const).map((q) => (
+                          <button
+                            key={q}
+                            type="button"
+                            onClick={() => {
+                              if (videoQuality !== q) onChangeVideoQuality(q);
+                            }}
+                            className={`pressable px-2 py-0.5 rounded-full transition-colors ${
+                              videoQuality === q
+                                ? "bg-white/25 text-white font-semibold"
+                                : "text-white/60 hover:text-white"
+                            }`}
+                            title={`Stream Music Video up to ${q}p`}
+                          >
+                            {q}p
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
                   {/* Subtle hover-only video controls (resolution badge + MV sync nudge + theater toggle) */}
                   {videoInfo && !videoError && (
                     <div className="pointer-events-none absolute inset-x-3 top-3 flex items-center justify-between gap-2 opacity-0 group-hover:opacity-100 transition-opacity duration-200">
@@ -738,6 +767,31 @@ export function NowPlayingStage({
                           </>
                         )}
                         </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Subtle bottom-left hover quality switcher (480p / 720p / 1080p) */}
+                  {videoInfo && !videoError && (
+                    <div className="pointer-events-none absolute left-3 bottom-3 opacity-0 group-hover:opacity-100 transition-opacity duration-200">
+                      <div className="pointer-events-auto inline-flex items-center gap-0.5 p-0.5 rounded-full bg-black/70 border border-white/10 text-[11px] font-num">
+                        {([480, 720, 1080] as const).map((q) => (
+                          <button
+                            key={q}
+                            type="button"
+                            onClick={() => {
+                              if (videoQuality !== q) onChangeVideoQuality(q);
+                            }}
+                            className={`pressable px-2 py-0.5 rounded-full transition-colors ${
+                              videoQuality === q
+                                ? "bg-white/25 text-white font-semibold"
+                                : "text-white/60 hover:text-white"
+                            }`}
+                            title={`Stream Music Video up to ${q}p`}
+                          >
+                            {q}p
+                          </button>
+                        ))}
                       </div>
                     </div>
                   )}

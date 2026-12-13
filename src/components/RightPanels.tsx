@@ -612,6 +612,33 @@ export function AudioStudioPanel({
           <div className="flex items-center justify-between gap-3">
             <div>
               <div className="text-[13px] font-medium text-[#f5f5f4]">
+                Music video quality
+              </div>
+              <div className="text-[11.5px] text-[#63615c]">
+                Max resolution in Video mode
+              </div>
+            </div>
+            <div className="inline-flex items-center gap-1 p-0.5 rounded-full bg-[#181817] border border-white/[0.06]">
+              {([480, 720, 1080] as const).map((q) => (
+                <button
+                  key={q}
+                  type="button"
+                  onClick={() => onUpdateSettings({ videoQuality: q })}
+                  className={`pressable px-2.5 py-1 rounded-full font-num text-[11px] font-medium ${
+                    settings.videoQuality === q
+                      ? "bg-[var(--pill-bg)] text-[var(--accent)]"
+                      : "text-[#9b9994] hover:text-[#f5f5f4]"
+                  }`}
+                >
+                  {q}p
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <div className="text-[13px] font-medium text-[#f5f5f4]">
                 Skip non-music MV intros
               </div>
               <div className="text-[11.5px] text-[#63615c]">

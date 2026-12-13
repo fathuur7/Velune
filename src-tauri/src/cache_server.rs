@@ -23,7 +23,8 @@ use tracing::{info, warn};
 use uuid::Uuid;
 
 const YOUTUBE_RANGE_CHUNK_BYTES: u64 = 2 * 1024 * 1024; // 2 MB audio chunk avoids YouTube CDN open-range throttling
-const YOUTUBE_VIDEO_RANGE_CHUNK_BYTES: u64 = 6 * 1024 * 1024; // 6 MB video chunk (~25-35s of 720p) minimizes inter-chunk stalls
+const YOUTUBE_VIDEO_RANGE_CHUNK_BYTES: u64 = 6 * 1024 * 1024; // 6 MB chunk for <=720p video
+const YOUTUBE_VIDEO_HD_RANGE_CHUNK_BYTES: u64 = 8 * 1024 * 1024; // 8 MB chunk for 1080p video (~16-24s per request)
 const DEFAULT_MEDIA_UA: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15";
 
 #[derive(Clone)]
@@ -39,6 +40,7 @@ pub struct MediaServerState {
 #[derive(Deserialize)]
 struct StreamAuthQuery {
     token: Option<String>,
+    max_height: Option<u32>,
 }
 
 #[derive(Deserialize)]
@@ -220,7 +222,7 @@ pub async fn prepare_track_video(
         .map_err(|e| e.to_string())?;
 
     let local_url = format!(
-        "http://127.0.0.1:{port}/video/{}?token={}",
+        "http://127.0.0.1:{port}/video/{}?token={}&max_height={max_height}",
         upstream.video_id, state.session_token
     );
 
@@ -549,24 +551,35 @@ async fn handle_video_stream(
         .and_then(|v| v.to_str().ok())
         .map(|s| s.to_string());
 
-    let upstream = match state.resolver.resolve_video_by_id(&video_id, 720, false).await {
+    let max_height = auth.max_height.unwrap_or(720).clamp(360, 1080);
+
+    let upstream = match state
+        .resolver
+        .resolve_video_by_id(&video_id, max_height, false)
+        .await
+    {
         Ok(u) => u,
         Err(err) => {
-            warn!("Video proxy resolve failed for {video_id}: {err}");
+            warn!("Video proxy resolve failed for {video_id} ({max_height}p): {err}");
             return (StatusCode::BAD_GATEWAY, format!("Video resolve error: {err}"))
                 .into_response();
         }
     };
 
+    let chunk_cap = if max_height >= 1080 {
+        YOUTUBE_VIDEO_HD_RANGE_CHUNK_BYTES
+    } else {
+        YOUTUBE_VIDEO_RANGE_CHUNK_BYTES
+    };
     let effective_range = range_header
         .as_deref()
-        .map(|r| bound_upstream_range(r, YOUTUBE_VIDEO_RANGE_CHUNK_BYTES));
+        .map(|r| bound_upstream_range(r, chunk_cap));
 
     let resp = match send_media_request(&state.http, &upstream.url, &upstream.headers, effective_range.as_deref()).await {
         Ok(r) if r.status().is_success() || r.status() == StatusCode::PARTIAL_CONTENT => r,
         first_err => {
             warn!("Video proxy first attempt failed for {video_id}: {:?}; refreshing URL", first_err.as_ref().map(|r| r.status()));
-            let Ok(fresh) = state.resolver.resolve_video_by_id(&video_id, 720, true).await else {
+            let Ok(fresh) = state.resolver.resolve_video_by_id(&video_id, max_height, true).await else {
                 return (StatusCode::BAD_GATEWAY, "Failed refreshing video stream").into_response();
             };
             match send_media_request(&state.http, &fresh.url, &fresh.headers, effective_range.as_deref()).await {
