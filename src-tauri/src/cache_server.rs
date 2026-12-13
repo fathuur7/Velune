@@ -22,7 +22,8 @@ use tower_http::cors::{AllowOrigin, CorsLayer};
 use tracing::{info, warn};
 use uuid::Uuid;
 
-const YOUTUBE_RANGE_CHUNK_BYTES: u64 = 2 * 1024 * 1024; // 2 MB bounded chunk avoids YouTube CDN open-range throttling
+const YOUTUBE_RANGE_CHUNK_BYTES: u64 = 2 * 1024 * 1024; // 2 MB audio chunk avoids YouTube CDN open-range throttling
+const YOUTUBE_VIDEO_RANGE_CHUNK_BYTES: u64 = 6 * 1024 * 1024; // 6 MB video chunk (~25-35s of 720p) minimizes inter-chunk stalls
 const DEFAULT_MEDIA_UA: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15";
 
 #[derive(Clone)]
@@ -480,7 +481,7 @@ async fn handle_stream(
 
     let effective_range = range_header
         .as_deref()
-        .map(|r| bound_upstream_range(r, YOUTUBE_RANGE_CHUNK_BYTES));
+        .map(|r| bound_upstream_range(r, YOUTUBE_VIDEO_RANGE_CHUNK_BYTES));
 
     let resp = match send_media_request(&state.http, &upstream.url, &upstream.headers, effective_range.as_deref()).await {
         Ok(r) if r.status().is_success() || r.status() == StatusCode::PARTIAL_CONTENT => r,
@@ -559,7 +560,7 @@ async fn handle_video_stream(
 
     let effective_range = range_header
         .as_deref()
-        .map(|r| bound_upstream_range(r, YOUTUBE_RANGE_CHUNK_BYTES));
+        .map(|r| bound_upstream_range(r, YOUTUBE_VIDEO_RANGE_CHUNK_BYTES));
 
     let resp = match send_media_request(&state.http, &upstream.url, &upstream.headers, effective_range.as_deref()).await {
         Ok(r) if r.status().is_success() || r.status() == StatusCode::PARTIAL_CONTENT => r,

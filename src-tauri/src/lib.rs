@@ -1508,7 +1508,7 @@ mod live_tests {
             println!("VIDEO_PROXY body: {}", String::from_utf8_lossy(&vid_bytes));
         }
         assert_eq!(vid_status, 206);
-        assert_eq!(vid_bytes.len(), 2 * 1024 * 1024);
+        assert_eq!(vid_bytes.len(), 6 * 1024 * 1024);
 
         let _ = std::fs::remove_dir_all(&tmp_cache);
 

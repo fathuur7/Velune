@@ -30,11 +30,17 @@ import type {
   LyricWord,
   RepeatMode,
   ResolvedVideoInfo,
+  SponsorSegment,
   Track,
 } from "../types/music";
 import type { DualDeckAudioEngine } from "../audio/AudioEngine";
 import { usePlaybackTime } from "../audio/usePlaybackTime";
 import { api, artistNames, formatDuration } from "../api/tauri";
+import {
+  computeAutoMvOffsetSec,
+  computeVideoCorrection,
+  mapAudioToVideoTime,
+} from "../utils/videoSync";
 import { HeartLikeButton, VeluneScrubber, VeluneSlider } from "./CustomControls";
 import { SpectrumCanvas } from "./SpectrumCanvas";
 
@@ -158,8 +164,20 @@ export function NowPlayingStage({
   const [videoError, setVideoError] = useState<string | null>(null);
   const [videoReady, setVideoReady] = useState(false);
   const [videoRetrySeq, setVideoRetrySeq] = useState(0);
+  const [mvSegments, setMvSegments] = useState<SponsorSegment[]>([]);
+  const [videoOffsetMs, setVideoOffsetMs] = useState(0);
 
-  const { currentTime, duration } = usePlaybackTime(engine, open && Boolean(track));
+  const mvSegmentsRef = useRef<SponsorSegment[]>([]);
+  const videoOffsetMsRef = useRef<number>(0);
+  mvSegmentsRef.current = mvSegments;
+  videoOffsetMsRef.current = videoOffsetMs;
+
+  // High-precision (~30Hz rAF) clock while Stage is open & playing eliminates 250-330ms lyric lag
+  const { currentTime, duration } = usePlaybackTime(
+    engine,
+    open && Boolean(track),
+    open && isPlaying
+  );
   const effectiveDuration = duration > 0 ? duration : track?.durationSeconds ?? 0;
   const currentMs = Math.max(0, Math.floor(currentTime * 1000) + offsetMs);
 
@@ -191,6 +209,8 @@ export function NowPlayingStage({
       setVideoLoading(false);
       setVideoError(null);
       setVideoReady(false);
+      setMvSegments([]);
+      setVideoOffsetMs(0);
       onVideoResolved?.(null);
       return;
     }
@@ -200,6 +220,8 @@ export function NowPlayingStage({
     setVideoError(null);
     setVideoReady(false);
     setVideoInfo(null);
+    setMvSegments([]);
+    setVideoOffsetMs(0);
 
     void api
       .resolveTrackVideo(track, 720)
@@ -207,6 +229,16 @@ export function NowPlayingStage({
         if (!cancelled) {
           setVideoInfo(info);
           onVideoResolved?.(info.videoId);
+          // For Art Track -> Official MV counterparts, fetch SponsorBlock non-music segments
+          // so cinematic MV intros/skits are auto-aligned with the clean Art Track audio timeline.
+          if (info.isCounterpart) {
+            void api
+              .getSponsorSegments(info.videoId)
+              .then((segs) => {
+                if (!cancelled) setMvSegments(segs);
+              })
+              .catch(() => {});
+          }
         }
       })
       .catch((err) => {
@@ -241,7 +273,8 @@ export function NowPlayingStage({
     };
   }, [open, mediaMode, videoInfo?.streamUrl, videoRetrySeq]);
 
-  // Sync muted <video> element to audio engine master clock without aborting in-flight seeks
+  // Sync muted <video> element to audio engine master clock with proportional drift lock
+  // and automatic SponsorBlock counterpart-MV intro/skit alignment.
   useEffect(() => {
     if (!open || mediaMode !== "video" || !videoInfo) return;
 
@@ -251,18 +284,25 @@ export function NowPlayingStage({
     const isHidden = () =>
       document.hidden || document.documentElement.classList.contains("velune-hidden");
 
+    const computeTargetTime = (audioTime: number, vidDur: number) => {
+      const mapped = mapAudioToVideoTime(
+        audioTime,
+        mvSegmentsRef.current,
+        videoInfo.isCounterpart,
+        videoOffsetMsRef.current / 1000
+      );
+      return vidDur > 0 ? Math.min(mapped, Math.max(0, vidDur - 0.15)) : mapped;
+    };
+
     const syncVideo = (audioTime: number, forceSeek = false) => {
       const video = videoRef.current;
       if (!video) return;
 
       const baseRate = playbackSpeedRef.current;
       const vidDur = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 0;
-      const targetTime =
-        vidDur > 0
-          ? Math.min(Math.max(0, audioTime), Math.max(0, vidDur - 0.15))
-          : Math.max(0, audioTime);
+      const targetTime = computeTargetTime(audioTime, vidDur);
 
-      const audioJump = Math.abs(audioTime - lastAudioTimeRef.current) > 1.25;
+      const audioJump = Math.abs(audioTime - lastAudioTimeRef.current) > 1.0;
       lastAudioTimeRef.current = audioTime;
 
       if (isHidden() || !isPlayingRef.current) {
@@ -271,7 +311,7 @@ export function NowPlayingStage({
           (forceSeek || audioJump) &&
           video.readyState >= 2 &&
           !video.seeking &&
-          Math.abs(video.currentTime - targetTime) > 0.5
+          Math.abs(video.currentTime - targetTime) > 0.35
         ) {
           video.currentTime = targetTime;
           lastVideoSeekAtRef.current = performance.now();
@@ -285,24 +325,25 @@ export function NowPlayingStage({
       }
 
       const signedDrift = targetTime - video.currentTime;
-      const absDrift = Math.abs(signedDrift);
       const now = performance.now();
-      const canHardSeek = audioJump || forceSeek || now - lastVideoSeekAtRef.current > 2500;
+      const canHardSeek = audioJump || forceSeek || now - lastVideoSeekAtRef.current > 1600;
+      const correction = computeVideoCorrection({
+        signedDrift,
+        baseRate,
+        currentRate: video.playbackRate,
+        forceSeek,
+        audioJump,
+        canHardSeek,
+      });
 
-      if ((forceSeek || audioJump || absDrift > 1.15) && canHardSeek) {
+      if (correction.action === "seek") {
         video.currentTime = targetTime;
         lastVideoSeekAtRef.current = now;
         if (Math.abs(video.playbackRate - baseRate) > 0.005) {
           video.playbackRate = baseRate;
         }
-      } else if (absDrift > 0.18) {
-        // Gentle ±4% rate nudge closes small drift smoothly without triggering a keyframe re-seek
-        const desiredRate = Math.max(0.5, Math.min(2.0, baseRate * (signedDrift > 0 ? 1.04 : 0.96)));
-        if (Math.abs(video.playbackRate - desiredRate) > 0.005) {
-          video.playbackRate = desiredRate;
-        }
-      } else if (Math.abs(video.playbackRate - baseRate) > 0.005) {
-        video.playbackRate = baseRate;
+      } else if (Math.abs(video.playbackRate - correction.playbackRate) > 0.005) {
+        video.playbackRate = correction.playbackRate;
       }
 
       if (video.paused && (vidDur === 0 || targetTime < vidDur - 0.25)) {
@@ -313,6 +354,18 @@ export function NowPlayingStage({
     const unsubscribe = engine
       ? engine.subscribeTime((cur) => syncVideo(cur, false))
       : () => {};
+
+    // Steady 200ms drift check prevents 300ms+ timeupdate stalls from letting video slip behind
+    const pollId = window.setInterval(() => {
+      if (engine && !isHidden()) {
+        syncVideo(engine.getCurrentTime(), false);
+      }
+    }, 200);
+
+    // Re-align immediately when MV SponsorBlock segments load or user adjusts manual MV sync offset
+    if (engine) {
+      syncVideo(engine.getCurrentTime(), true);
+    }
 
     const onVisibility = () => {
       syncVideo(engine ? engine.getCurrentTime() : lastAudioTimeRef.current, true);
@@ -325,11 +378,12 @@ export function NowPlayingStage({
     });
 
     return () => {
+      window.clearInterval(pollId);
       unsubscribe();
       document.removeEventListener("visibilitychange", onVisibility);
       mo.disconnect();
     };
-  }, [open, mediaMode, videoInfo, engine]);
+  }, [open, mediaMode, videoInfo, engine, mvSegments, videoOffsetMs]);
 
   // Immediately pause/resume or update speed on <video> when play state or speed changes
   useEffect(() => {
@@ -372,10 +426,22 @@ export function NowPlayingStage({
     onSeek(sec);
     const v = videoRef.current;
     if (v && v.readyState >= 1) {
-      const vidDur = Number.isFinite(v.duration) && v.duration > 0 ? v.duration : sec;
-      v.currentTime = Math.max(0, Math.min(sec, Math.max(0, vidDur - 0.15)));
+      const vidDur = Number.isFinite(v.duration) && v.duration > 0 ? v.duration : 0;
+      const mapped = mapAudioToVideoTime(
+        sec,
+        mvSegmentsRef.current,
+        Boolean(videoInfo?.isCounterpart),
+        videoOffsetMsRef.current / 1000
+      );
+      v.currentTime = vidDur > 0 ? Math.min(mapped, Math.max(0, vidDur - 0.15)) : mapped;
     }
   };
+
+  const autoMvOffsetSec = computeAutoMvOffsetSec(
+    currentTime,
+    mvSegments,
+    Boolean(videoInfo?.isCounterpart)
+  );
 
   return (
     <div
@@ -519,10 +585,14 @@ export function NowPlayingStage({
                         const v = e.currentTarget;
                         const audioTime = engine ? engine.getCurrentTime() : 0;
                         const vidDur = Number.isFinite(v.duration) && v.duration > 0 ? v.duration : 0;
+                        const mapped = mapAudioToVideoTime(
+                          audioTime,
+                          mvSegmentsRef.current,
+                          Boolean(videoInfo?.isCounterpart),
+                          videoOffsetMsRef.current / 1000
+                        );
                         const target =
-                          vidDur > 0
-                            ? Math.min(Math.max(0, audioTime), Math.max(0, vidDur - 0.15))
-                            : Math.max(0, audioTime);
+                          vidDur > 0 ? Math.min(mapped, Math.max(0, vidDur - 0.15)) : mapped;
                         v.playbackRate = playbackSpeedRef.current;
                         if (target > 0.35) {
                           v.currentTime = target;
@@ -606,23 +676,60 @@ export function NowPlayingStage({
                     </div>
                   )}
 
-                  {/* Subtle hover-only video controls (resolution badge + theater toggle) */}
+                  {/* Subtle hover-only video controls (resolution badge + MV sync nudge + theater toggle) */}
                   {videoInfo && !videoError && (
-                    <div className="pointer-events-none absolute inset-x-3 top-3 flex items-center justify-between opacity-0 group-hover:opacity-100 transition-opacity duration-200">
-                      <span className="px-2.5 py-1 rounded-full bg-black/65 border border-white/10 text-[11px] font-num text-white/90">
+                    <div className="pointer-events-none absolute inset-x-3 top-3 flex items-center justify-between gap-2 opacity-0 group-hover:opacity-100 transition-opacity duration-200">
+                      <span className="px-2.5 py-1 rounded-full bg-black/65 border border-white/10 text-[11px] font-num text-white/90 truncate">
                         {videoInfo.height ? `${videoInfo.height}p` : "Video"}
                         {videoInfo.isCounterpart ? " · Official MV" : ""}
+                        {autoMvOffsetSec > 0.25 ? ` · Auto +${autoMvOffsetSec.toFixed(1)}s` : ""}
                       </span>
-                      <button
-                        type="button"
-                        onClick={() => setTheaterMode((v) => !v)}
-                        className="pointer-events-auto pressable inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-black/65 hover:bg-black/85 border border-white/10 text-[11px] font-medium text-white"
-                        title={theaterMode ? "Show lyrics" : "Theater mode"}
-                      >
-                        {theaterMode ? (
-                          <>
-                            <Minimize2 className="w-3.5 h-3.5" />
-                            Lyrics
+
+                      <div className="pointer-events-auto flex items-center gap-1.5 shrink-0">
+                        <div className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-black/65 border border-white/10 text-[11px] font-num text-white/85">
+                          <button
+                            type="button"
+                            onClick={() => setVideoOffsetMs((ms) => ms - 250)}
+                            className="p-0.5 hover:text-white"
+                            title="Shift video earlier (-0.25s)"
+                          >
+                            <Minus className="w-3 h-3" />
+                          </button>
+                          <span className="px-1 min-w-[44px] text-center" title="Manual MV sync offset">
+                            {videoOffsetMs === 0
+                              ? "Sync"
+                              : `${videoOffsetMs > 0 ? "+" : ""}${(videoOffsetMs / 1000).toFixed(2)}s`}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setVideoOffsetMs((ms) => ms + 250)}
+                            className="p-0.5 hover:text-white"
+                            title="Shift video later (+0.25s)"
+                          >
+                            <Plus className="w-3 h-3" />
+                          </button>
+                          {videoOffsetMs !== 0 && (
+                            <button
+                              type="button"
+                              onClick={() => setVideoOffsetMs(0)}
+                              className="p-0.5 hover:text-white"
+                              title="Reset manual video offset"
+                            >
+                              <RotateCcw className="w-3 h-3" />
+                            </button>
+                          )}
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => setTheaterMode((v) => !v)}
+                          className="pressable inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-black/65 hover:bg-black/85 border border-white/10 text-[11px] font-medium text-white"
+                          title={theaterMode ? "Show lyrics" : "Theater mode"}
+                        >
+                          {theaterMode ? (
+                            <>
+                              <Minimize2 className="w-3.5 h-3.5" />
+                              Lyrics
                           </>
                         ) : (
                           <>
@@ -630,7 +737,8 @@ export function NowPlayingStage({
                             Theater
                           </>
                         )}
-                      </button>
+                        </button>
+                      </div>
                     </div>
                   )}
                 </div>

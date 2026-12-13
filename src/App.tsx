@@ -129,7 +129,6 @@ export default function App() {
   const [discordSyncNonce, setDiscordSyncNonce] = useState(0);
   const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
   const [checkingUpdates, setCheckingUpdates] = useState(false);
-  const [resolvedMvVideoId, setResolvedMvVideoId] = useState<string | null>(null);
 
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const toastCounter = useRef(1);
@@ -734,13 +733,15 @@ export default function App() {
     return () => window.clearInterval(id);
   }, [sleepTimer, pushToast]);
 
-  // Fetch SponsorBlock (music_offtopic) segments for active track or Official MV counterpart
+  // Fetch SponsorBlock (music_offtopic) segments for the active AUDIO track only.
+  // (Counterpart MV intro/skit alignment is handled separately inside NowPlayingStage so clean
+  // Art Track audio is never cut by an Official MV's cinematic intro!)
   useEffect(() => {
     skippedSponsorUuidsRef.current = new Set();
   }, [currentTrack?.videoId]);
 
   useEffect(() => {
-    const targetVid = resolvedMvVideoId || currentTrack?.videoId;
+    const targetVid = currentTrack?.videoId;
     if (!settings.sponsorBlockEnabled || !targetVid) {
       sponsorSegmentsRef.current = [];
       return;
@@ -759,7 +760,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [currentTrack?.videoId, resolvedMvVideoId, settings.sponsorBlockEnabled]);
+  }, [currentTrack?.videoId, settings.sponsorBlockEnabled]);
 
   // Keep Discord Rich Presence synced cleanly with active playback
   useEffect(() => {
@@ -1847,7 +1848,6 @@ export default function App() {
         onToggleRomanized={() =>
           updateSettings({ showRomanizedLyrics: !settings.showRomanizedLyrics })
         }
-        onVideoResolved={setResolvedMvVideoId}
         onOpenArtist={(browseId) => navigate({ view: "artist", browseId })}
         onOpenAlbum={(browseId) => navigate({ view: "album", browseId })}
       />
