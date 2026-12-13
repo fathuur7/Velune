@@ -5,6 +5,7 @@ import {
   Search,
   X,
   SlidersHorizontal,
+  Settings,
   User,
   ArrowUpCircle,
 } from "lucide-react";
@@ -24,6 +25,7 @@ interface TopBarProps {
   canGoForward: boolean;
   eqEnabled: boolean;
   studioOpen: boolean;
+  settingsOpen?: boolean;
   account: AccountProfile | null;
   updateInfo: UpdateCheckResult | null;
   serverPort: number;
@@ -32,6 +34,7 @@ interface TopBarProps {
   onForward: () => void;
   onSubmitSearch: (query: string) => void;
   onToggleStudio: () => void;
+  onOpenSettings: () => void;
   onOpenAccount: () => void;
   onOpenUpdate: () => void;
   onDismissUpdate: () => void;
@@ -48,6 +51,7 @@ export function TopBar({
   canGoForward,
   eqEnabled,
   studioOpen,
+  settingsOpen = false,
   account,
   updateInfo,
   serverPort,
@@ -56,6 +60,7 @@ export function TopBar({
   onForward,
   onSubmitSearch,
   onToggleStudio,
+  onOpenSettings,
   onOpenAccount,
   onOpenUpdate,
   onDismissUpdate,
@@ -120,14 +125,15 @@ export function TopBar({
     (suggestions.queries.length > 0 || suggestions.items.length > 0);
 
   return (
-    <header className="h-16 px-7 flex items-center justify-between gap-4 bg-gradient-to-b from-[#070707]/96 via-[#070707]/84 to-transparent shrink-0 z-30">
+    <header className="relative h-[58px] px-7 flex items-center justify-between gap-4 shrink-0 z-30">
       {/* Quiet Back / Forward */}
       <div className="flex items-center gap-1">
         <button
           type="button"
           onClick={onBack}
           disabled={!canGoBack}
-          className="pressable w-8 h-8 rounded-full flex items-center justify-center text-[#a09d97] hover:text-[#f5f5f4] hover:bg-white/[0.07] disabled:opacity-25 disabled:pointer-events-none"
+          aria-label="Go back"
+          className="pressable w-8 h-8 rounded-lg flex items-center justify-center text-[#9a9790] hover:text-[#f5f5f4] hover:bg-white/[0.06] disabled:opacity-25 disabled:pointer-events-none"
           title="Back"
         >
           <ChevronLeft className="w-[18px] h-[18px]" />
@@ -136,17 +142,18 @@ export function TopBar({
           type="button"
           onClick={onForward}
           disabled={!canGoForward}
-          className="pressable w-8 h-8 rounded-full flex items-center justify-center text-[#a09d97] hover:text-[#f5f5f4] hover:bg-white/[0.07] disabled:opacity-25 disabled:pointer-events-none"
+          aria-label="Go forward"
+          className="pressable w-8 h-8 rounded-lg flex items-center justify-center text-[#9a9790] hover:text-[#f5f5f4] hover:bg-white/[0.06] disabled:opacity-25 disabled:pointer-events-none"
           title="Forward"
         >
           <ChevronRight className="w-[18px] h-[18px]" />
         </button>
       </div>
 
-      {/* Sleek translucent pill search bar */}
+      {/* Calm tonal desktop search field */}
       <div className="relative flex-1 max-w-lg" ref={containerRef}>
         <form onSubmit={handleSubmit} className="relative flex items-center">
-          <Search className="w-4 h-4 text-[#7c7973] absolute left-4 pointer-events-none" />
+          <Search className="w-4 h-4 text-[#75726c] absolute left-3.5 pointer-events-none" />
           <input
             ref={searchInputRef}
             type="text"
@@ -154,7 +161,8 @@ export function TopBar({
             onFocus={() => setFocused(true)}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search songs, artists, albums"
-            className="velune-specular w-full pl-11 pr-14 py-2 rounded-full bg-[#141413]/95 hover:bg-[#191918] focus:bg-[#1c1c1b] text-[13.5px] text-[#f5f5f4] placeholder-[#7c7973] outline-none ring-1 ring-white/[0.08] focus:ring-[var(--pill-border)] transition-[background-color,box-shadow] duration-150"
+            aria-label="Search songs, artists, albums"
+            className="w-full h-9 pl-10 pr-14 rounded-xl bg-[#161614]/95 hover:bg-[#1a1a18] focus:bg-[#1d1d1b] text-[13.5px] text-[#f5f5f4] placeholder-[#75726c] outline-none focus:ring-1 focus:ring-[rgba(var(--accent-rgb),0.36)] transition-[background-color,box-shadow] duration-150"
           />
           {query ? (
             <button
@@ -164,14 +172,15 @@ export function TopBar({
                 setSuggestions(null);
                 searchInputRef.current?.focus();
               }}
-              className="absolute right-3 p-1 text-[#a09d97] hover:text-white"
+              aria-label="Clear search"
+              className="absolute right-2.5 p-1 rounded-md text-[#9a9790] hover:text-white hover:bg-white/[0.06]"
               title="Clear"
             >
               <X className="w-3.5 h-3.5" />
             </button>
           ) : (
             !focused && (
-              <kbd className="pointer-events-none absolute right-3.5 px-1.5 py-0.5 rounded-md bg-white/[0.055] border border-white/[0.07] font-mono-num text-[10px] text-[#66635e]">
+              <kbd className="pointer-events-none absolute right-2.5 px-1.5 py-0.5 rounded-md bg-white/[0.05] font-mono-num text-[10px] text-[#726f69]">
                 Ctrl K
               </kbd>
             )
@@ -179,7 +188,7 @@ export function TopBar({
         </form>
 
         {hasDropdown && (
-          <div className="popover-enter origin-top absolute left-0 right-0 top-12 rounded-2xl bg-[#161615] border border-white/[0.08] shadow-[0_24px_60px_rgba(0,0,0,0.75)] overflow-hidden z-50">
+          <div className="popover-enter origin-top absolute left-0 right-0 top-11 rounded-xl bg-[#161614] ring-1 ring-white/[0.07] shadow-[0_20px_50px_rgba(0,0,0,0.68)] overflow-hidden z-50">
             {suggestions.queries.length > 0 && (
               <div className="py-1.5">
                 {suggestions.queries.slice(0, 5).map((q) => (
@@ -191,9 +200,9 @@ export function TopBar({
                       setFocused(false);
                       onSubmitSearch(q);
                     }}
-                    className="w-full px-4 py-2 flex items-center gap-3 text-[13.5px] text-left hover:bg-white/[0.06] text-[#f5f5f4]"
+                    className="w-full px-3.5 py-2 flex items-center gap-3 text-[13.5px] text-left hover:bg-white/[0.055] text-[#f5f5f4]"
                   >
-                    <Search className="w-3.5 h-3.5 text-[#63615c]" />
+                    <Search className="w-3.5 h-3.5 text-[#6c6963] shrink-0" />
                     <span className="truncate">{q}</span>
                   </button>
                 ))}
@@ -201,7 +210,7 @@ export function TopBar({
             )}
 
             {suggestions.items.length > 0 && (
-              <div className="border-t border-white/[0.06] py-1.5">
+              <div className="border-t border-white/[0.055] py-1.5">
                 {suggestions.items.slice(0, 4).map((item, idx) => {
                   const thumb = item.kind === "song" ? item.track.thumbnail : item.thumbnail;
                   const title =
@@ -215,7 +224,7 @@ export function TopBar({
                       key={`${item.kind}-${idx}`}
                       type="button"
                       onClick={() => handleSuggestionItem(item)}
-                      className="w-full px-4 py-2 flex items-center gap-3 text-left hover:bg-white/[0.06]"
+                      className="w-full px-3.5 py-2 flex items-center gap-3 text-left hover:bg-white/[0.055]"
                     >
                       <img
                         src={thumb}
@@ -226,7 +235,7 @@ export function TopBar({
                       />
                       <div className="min-w-0 flex-1">
                         <div className="text-[13.5px] text-[#f5f5f4] truncate">{title}</div>
-                        <div className="text-xs text-[#9b9994] capitalize">{item.kind}</div>
+                        <div className="text-xs text-[#9a9790] capitalize">{item.kind}</div>
                       </div>
                     </button>
                   );
@@ -237,10 +246,10 @@ export function TopBar({
         )}
       </div>
 
-      {/* Update Pill + Audio Studio + YouTube Music Account controls */}
-      <div className="flex items-center gap-2">
+      {/* Update Chip + Sound + Settings + Account */}
+      <div className="flex items-center gap-1.5">
         {updateInfo?.hasUpdate && (
-          <div className="inline-flex items-center gap-1 pl-2.5 pr-1 py-1 rounded-full bg-[var(--pill-bg)] border border-[var(--pill-border)] text-[11.5px] font-medium text-[var(--accent)]">
+          <div className="inline-flex items-center gap-1 pl-2.5 pr-1 h-7 rounded-lg bg-[var(--pill-bg)] text-[11.5px] font-medium text-[var(--accent)] mr-0.5">
             <button
               type="button"
               onClick={onOpenUpdate}
@@ -248,12 +257,13 @@ export function TopBar({
               title={`Open Velune Desktop v${updateInfo.latestVersion} release page`}
             >
               <ArrowUpCircle className="w-3.5 h-3.5 shrink-0" />
-              <span>v{updateInfo.latestVersion}</span>
+              <span className="font-num">v{updateInfo.latestVersion}</span>
             </button>
             <button
               type="button"
               onClick={onDismissUpdate}
-              className="p-0.5 rounded-full hover:bg-white/10 text-[var(--accent)]/75 hover:text-[var(--accent)]"
+              aria-label="Dismiss update notice"
+              className="p-0.5 rounded-md hover:bg-white/10 text-[var(--accent)]/75 hover:text-[var(--accent)]"
               title="Dismiss update notice"
             >
               <X className="w-3 h-3" />
@@ -264,24 +274,42 @@ export function TopBar({
         <button
           type="button"
           onClick={onToggleStudio}
-          className={`pressable relative w-9 h-9 rounded-full flex items-center justify-center ${
+          aria-label="Sound & Equalizer"
+          aria-pressed={studioOpen}
+          className={`pressable relative w-8 h-8 rounded-lg flex items-center justify-center ${
             studioOpen
               ? "bg-[var(--pill-bg)] text-[var(--accent)]"
-              : "text-[#9b9994] hover:text-[#f5f5f4] hover:bg-white/[0.06]"
+              : "text-[#9a9790] hover:text-[#f5f5f4] hover:bg-white/[0.06]"
           }`}
-          title="Equalizer & Audio Settings (E)"
+          title="Sound & Equalizer (E)"
         >
-          <SlidersHorizontal className="w-[17px] h-[17px]" />
+          <SlidersHorizontal className="w-[16.5px] h-[16.5px]" />
           {eqEnabled && (
-            <span className="absolute top-2 right-2 w-1.5 h-1.5 rounded-full bg-[var(--accent)]" />
+            <span className="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-[var(--accent)]" />
           )}
+        </button>
+
+        <button
+          type="button"
+          onClick={onOpenSettings}
+          aria-label="Settings"
+          aria-pressed={settingsOpen}
+          className={`pressable w-8 h-8 rounded-lg flex items-center justify-center ${
+            settingsOpen
+              ? "bg-[var(--pill-bg)] text-[var(--accent)]"
+              : "text-[#9a9790] hover:text-[#f5f5f4] hover:bg-white/[0.06]"
+          }`}
+          title="Settings (Ctrl+,)"
+        >
+          <Settings className="w-[16.5px] h-[16.5px]" />
         </button>
 
         {account ? (
           <button
             type="button"
             onClick={onOpenAccount}
-            className="pressable w-9 h-9 rounded-full overflow-hidden ring-1 ring-[var(--pill-border)] hover:ring-[var(--accent)] bg-[var(--pill-bg)] flex items-center justify-center shrink-0"
+            aria-label={`${account.name} — YouTube Music Account`}
+            className="pressable w-8 h-8 ml-0.5 rounded-full overflow-hidden ring-1 ring-white/[0.12] hover:ring-[var(--accent)] bg-[var(--pill-bg)] flex items-center justify-center shrink-0"
             title={`${account.name} — YouTube Music Account`}
           >
             {account.avatarUrl ? (
@@ -300,10 +328,10 @@ export function TopBar({
           <button
             type="button"
             onClick={onOpenAccount}
-            className="pressable inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/[0.055] hover:bg-white/[0.1] border border-white/[0.08] text-xs font-medium text-[#e7e5e4]"
+            className="pressable ml-0.5 inline-flex items-center gap-1.5 px-3 h-8 rounded-lg bg-[#191917] hover:bg-[#232320] text-[12.5px] font-medium text-[#e7e5e4]"
             title="Sign in to YouTube Music"
           >
-            <User className="w-3.5 h-3.5 text-[#a09d97]" />
+            <User className="w-3.5 h-3.5 text-[#9a9790]" />
             <span>Sign in</span>
           </button>
         )}

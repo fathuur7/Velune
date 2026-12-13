@@ -1,5 +1,5 @@
 import { memo } from "react";
-import { Play } from "lucide-react";
+import { Disc3, ListMusic, Play, User } from "lucide-react";
 import type { BrowseItem, Track } from "../types/music";
 import { artistNames } from "../api/tauri";
 
@@ -12,6 +12,37 @@ interface MediaCardProps {
   onOpenPlaylist: (browseId: string) => void;
 }
 
+function formatCardSubtitle(item: BrowseItem): string {
+  if (item.kind === "song") {
+    return artistNames(item.track);
+  }
+  if (item.kind === "playlist") {
+    return item.author || "Playlist";
+  }
+  if (item.kind === "artist") {
+    return item.subtitle || "Artist";
+  }
+  const base = item.subtitle.trim();
+  if (item.year && base && !base.includes(item.year)) {
+    return `${base} · ${item.year}`;
+  }
+  return base || item.year || "Album";
+}
+
+function FallbackArt({ kind }: { kind: BrowseItem["kind"] }) {
+  return (
+    <div className="w-full h-full bg-[#191918] flex items-center justify-center text-[#52504c]">
+      {kind === "artist" ? (
+        <User className="w-10 h-10" strokeWidth={1.5} />
+      ) : kind === "playlist" ? (
+        <ListMusic className="w-9 h-9" strokeWidth={1.5} />
+      ) : (
+        <Disc3 className="w-9 h-9" strokeWidth={1.5} />
+      )}
+    </div>
+  );
+}
+
 export const MediaCard = memo(function MediaCard({
   item,
   variant = "default",
@@ -21,6 +52,9 @@ export const MediaCard = memo(function MediaCard({
   onOpenPlaylist,
 }: MediaCardProps) {
   const isArtist = item.kind === "artist";
+  const isExplicit =
+    (item.kind === "album" && item.isExplicit) ||
+    (item.kind === "song" && item.track.isExplicit);
 
   const title =
     item.kind === "song"
@@ -29,13 +63,7 @@ export const MediaCard = memo(function MediaCard({
         ? item.name
         : item.title;
 
-  const subtitle =
-    item.kind === "song"
-      ? artistNames(item.track)
-      : item.kind === "playlist"
-        ? item.author
-        : item.subtitle;
-
+  const subtitle = formatCardSubtitle(item);
   const thumbnail = item.kind === "song" ? item.track.thumbnail : item.thumbnail;
 
   const handleClick = () => {
@@ -45,55 +73,52 @@ export const MediaCard = memo(function MediaCard({
     else onOpenPlaylist(item.browseId);
   };
 
-  // Velune tall editorial poster card with architectural double-bezel housing
+  // Editorial featured card — clean borderless housing with soft hover lift
   if (variant === "hero" && !isArtist) {
     return (
       <button
         type="button"
         onClick={handleClick}
-        className="pressable group relative w-[232px] h-[278px] shrink-0 p-[4px] rounded-[28px] bg-white/[0.045] border border-white/[0.08] hover:border-white/[0.16] text-left shadow-[0_18px_40px_rgba(0,0,0,0.48)] hover:-translate-y-1 hover:shadow-[0_24px_48px_rgba(0,0,0,0.62)] transition-[transform,border-color,box-shadow] duration-300"
-        style={{ transitionTimingFunction: "var(--ease-out)" }}
+        className="pressable group relative w-[228px] h-[264px] pt-1 shrink-0 text-left rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/60"
       >
-        <div className="relative w-full h-full rounded-[24px] overflow-hidden bg-[#151514]">
-          {thumbnail && (
+        <div
+          className="relative w-full h-full rounded-2xl overflow-hidden bg-[#171716] shadow-[0_10px_28px_rgba(0,0,0,0.4)] group-hover:shadow-[0_18px_40px_rgba(0,0,0,0.56)] group-hover:-translate-y-0.5 transition-[transform,box-shadow] duration-300"
+          style={{ transitionTimingFunction: "var(--ease-out)" }}
+        >
+          {thumbnail ? (
             <img
               src={thumbnail}
               alt={title}
               loading="lazy"
               decoding="async"
-              className="w-full h-full object-cover transition-transform duration-500 ease-out group-hover:scale-[1.05]"
+              className="w-full h-full object-cover transition-transform duration-500 ease-out group-hover:scale-[1.035]"
             />
+          ) : (
+            <FallbackArt kind={item.kind} />
           )}
 
-          {/* Deep multi-stop scrim keeps typography crisp over busy album graphics */}
           <div
             className="absolute inset-0 pointer-events-none"
             style={{
               background:
-                "linear-gradient(180deg, rgba(0,0,0,0.06) 0%, rgba(0,0,0,0.16) 44%, rgba(0,0,0,0.82) 82%, rgba(0,0,0,0.95) 100%)",
+                "linear-gradient(180deg, rgba(10,10,9,0.03) 0%, rgba(10,10,9,0.14) 46%, rgba(10,10,9,0.82) 84%, rgba(10,10,9,0.94) 100%)",
             }}
           />
 
-          {/* Subtle top specular rim */}
           <div
-            className="absolute inset-0 rounded-[24px] pointer-events-none"
-            style={{ boxShadow: "inset 0 1px 0 rgba(255,255,255,0.14)" }}
-          />
-
-          {/* Hover play pill */}
-          <div
-            className="absolute right-3.5 bottom-3.5 w-11 h-11 rounded-full bg-[#f5f5f4] text-[#0b0b0b] shadow-[0_10px_24px_rgba(0,0,0,0.55)] flex items-center justify-center opacity-0 translate-y-2 scale-95 group-hover:opacity-100 group-hover:translate-y-0 group-hover:scale-100 transition-[opacity,transform] duration-200"
+            className="absolute right-3 bottom-3 w-10 h-10 rounded-full bg-[#f5f5f4] text-[#0b0b0a] shadow-[0_8px_22px_rgba(0,0,0,0.52)] flex items-center justify-center opacity-0 translate-y-1.5 scale-95 group-hover:opacity-100 group-hover:translate-y-0 group-hover:scale-100 group-focus-visible:opacity-100 group-focus-visible:translate-y-0 group-focus-visible:scale-100 transition-[opacity,transform] duration-200 pointer-events-none"
             style={{ transitionTimingFunction: "var(--ease-out)" }}
+            aria-hidden="true"
           >
             <Play className="w-4 h-4 fill-current ml-0.5" />
           </div>
 
-          <div className="absolute inset-x-4 bottom-4 pr-12">
-            <div className="font-display font-semibold text-[16px] leading-[1.22] tracking-[-0.015em] text-white line-clamp-2 drop-shadow-[0_1px_8px_rgba(0,0,0,0.6)]">
+          <div className="absolute inset-x-3.5 bottom-3.5 pr-11 text-left">
+            <div className="font-display font-semibold text-[15.5px] leading-[1.24] tracking-[-0.015em] text-[#fafaf9] line-clamp-2">
               {title}
             </div>
-            <div className="text-[12px] text-white/72 truncate mt-1">
-              {subtitle || item.kind}
+            <div className="font-num text-[12px] text-white/70 truncate mt-1">
+              {subtitle}
             </div>
           </div>
         </div>
@@ -101,54 +126,69 @@ export const MediaCard = memo(function MediaCard({
     );
   }
 
-  // Artwork-first tactile card with subtle hover elevation — zero heavy box frame
+  // Borderless artwork-first desktop card: crisp rounded-xl (rounded-full for artists)
   return (
     <button
       type="button"
       onClick={handleClick}
-      className="pressable group w-[170px] shrink-0 text-left focus:outline-none"
+      className="pressable group w-[172px] pt-1 shrink-0 text-left rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/60"
     >
       <div
-        className={`relative w-full aspect-square overflow-hidden bg-[#151514] mb-2.5 ring-1 ring-white/[0.07] group-hover:ring-white/[0.17] shadow-[0_10px_24px_rgba(0,0,0,0.34)] group-hover:shadow-[0_18px_36px_rgba(0,0,0,0.56)] group-hover:-translate-y-1 transition-[transform,box-shadow] duration-300 ${
-          isArtist ? "rounded-full" : "rounded-2xl"
-        }`}
+        className="relative w-full aspect-square mb-2.5 transition-transform duration-300 group-hover:-translate-y-0.5"
         style={{ transitionTimingFunction: "var(--ease-out)" }}
       >
-        {thumbnail ? (
-          <img
-            src={thumbnail}
-            alt={title}
-            loading="lazy"
-            decoding="async"
-            className="w-full h-full object-cover transition-transform duration-500 ease-out group-hover:scale-[1.05]"
-          />
-        ) : (
-          <div className="w-full h-full bg-[#1a1a19]" />
-        )}
-
-        <div className="absolute inset-0 bg-gradient-to-t from-black/40 via-transparent to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-200" />
-
         <div
-          className="absolute right-2.5 bottom-2.5 w-10 h-10 rounded-full bg-[#f5f5f4] text-[#0b0b0b] shadow-[0_10px_22px_rgba(0,0,0,0.55)] flex items-center justify-center opacity-0 translate-y-1.5 scale-95 group-hover:opacity-100 group-hover:translate-y-0 group-hover:scale-100 transition-[opacity,transform] duration-200"
+          className={`relative w-full h-full overflow-hidden bg-[#171716] shadow-[0_8px_22px_rgba(0,0,0,0.34)] group-hover:shadow-[0_16px_32px_rgba(0,0,0,0.52)] transition-shadow duration-300 ${
+            isArtist ? "rounded-full" : "rounded-xl"
+          }`}
+        >
+          {thumbnail ? (
+            <img
+              src={thumbnail}
+              alt={title}
+              loading="lazy"
+              decoding="async"
+              className="w-full h-full object-cover transition-transform duration-500 ease-out group-hover:scale-[1.035]"
+            />
+          ) : (
+            <FallbackArt kind={item.kind} />
+          )}
+
+          <div
+            className="absolute inset-0 bg-gradient-to-t from-black/45 via-black/5 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-200 pointer-events-none"
+            aria-hidden="true"
+          />
+        </div>
+
+        {/* Bottom-right floating play pill — anchored outside overflow-hidden so artist circles never clip it */}
+        <div
+          className={`absolute w-10 h-10 rounded-full bg-[#f5f5f4] text-[#0b0b0a] shadow-[0_8px_22px_rgba(0,0,0,0.52)] flex items-center justify-center opacity-0 translate-y-1.5 scale-95 group-hover:opacity-100 group-hover:translate-y-0 group-hover:scale-100 group-focus-visible:opacity-100 group-focus-visible:translate-y-0 group-focus-visible:scale-100 transition-[opacity,transform] duration-200 pointer-events-none ${
+            isArtist ? "right-1.5 bottom-1.5" : "right-2.5 bottom-2.5"
+          }`}
           style={{ transitionTimingFunction: "var(--ease-out)" }}
+          aria-hidden="true"
         >
           <Play className="w-4 h-4 fill-current ml-0.5" />
         </div>
       </div>
 
-      <div
-        className={`truncate text-[13.5px] font-medium text-[#f5f5f4] group-hover:text-white transition-colors ${
-          isArtist ? "text-center" : ""
-        }`}
-      >
-        {title}
-      </div>
-      <div
-        className={`truncate text-[12px] text-[#9b9994] mt-0.5 ${
-          isArtist ? "text-center" : ""
-        }`}
-      >
-        {subtitle || item.kind}
+      <div className="space-y-0.5 px-0.5 text-left">
+        <div className="flex items-center gap-1.5 min-w-0">
+          <span className="text-[13.5px] font-medium leading-[1.35] text-[#f5f5f4] group-hover:text-white truncate transition-colors duration-150">
+            {title}
+          </span>
+          {isExplicit && (
+            <span
+              className="px-1 py-[1px] text-[9px] font-semibold leading-none rounded bg-white/[0.09] text-[#a09d97] shrink-0"
+              aria-label="Explicit"
+            >
+              E
+            </span>
+          )}
+        </div>
+        <div className="font-num text-[12px] leading-[1.35] text-[#94918b] truncate">
+          {subtitle}
+        </div>
       </div>
     </button>
   );

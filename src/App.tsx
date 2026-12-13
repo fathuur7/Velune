@@ -44,6 +44,7 @@ import { AudioStudioPanel, QueuePanel } from "./components/RightPanels";
 import { NowPlayingStage } from "./components/NowPlayingStage";
 import { AboutModal } from "./components/AboutModal";
 import { AccountModal } from "./components/AccountModal";
+import { SettingsModal } from "./components/SettingsModal";
 
 interface ToastMessage {
   id: number;
@@ -111,6 +112,7 @@ export default function App() {
   const [lyricsOpen, setLyricsOpen] = useState(false);
   const [aboutOpen, setAboutOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [account, setAccount] = useState<AccountProfile | null>(null);
   const [ytmSyncData, setYtmSyncData] = useState<YtmSyncResult | null>(null);
   const [ytmSyncing, setYtmSyncing] = useState(false);
@@ -1074,8 +1076,15 @@ export default function App() {
         return;
       }
 
+      if ((e.ctrlKey || e.metaKey) && e.key === ",") {
+        e.preventDefault();
+        setSettingsOpen((v) => !v);
+        return;
+      }
+
       if (e.key === "Escape") {
-        if (accountOpen) setAccountOpen(false);
+        if (settingsOpen) setSettingsOpen(false);
+        else if (accountOpen) setAccountOpen(false);
         else if (aboutOpen) setAboutOpen(false);
         else if (lyricsOpen) setLyricsOpen(false);
         else if (rightPanel !== "none") setRightPanel("none");
@@ -1106,7 +1115,7 @@ export default function App() {
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [accountOpen, aboutOpen, lyricsOpen, rightPanel, currentTrack]);
+  }, [settingsOpen, accountOpen, aboutOpen, lyricsOpen, rightPanel, currentTrack]);
 
   const handleSyncYtmLibrary = useCallback(async () => {
     setYtmSyncing(true);
@@ -1436,70 +1445,76 @@ export default function App() {
         : undefined;
 
   return (
-    <div className="h-screen w-screen flex bg-[#070707] text-[#f5f5f4] overflow-hidden relative">
-      <Sidebar
-        route={route}
-        playlists={localPlaylists}
-        likedCount={likedIds.size}
-        cachedCount={cachedIds.size}
-        onNavigate={navigate}
-        onCreatePlaylist={async (name) => {
-          const created = await api.createPlaylist(name);
-          const all = await api.listPlaylists();
-          setLocalPlaylists(all);
-          navigate({ view: "local_playlist", playlistId: created.id });
-          pushToast(`Created "${created.name}"`, "success");
-        }}
-        onOpenAbout={() => setAboutOpen(true)}
-      />
-
-      <div className="relative flex-1 flex flex-col min-w-0 h-full overflow-hidden">
-        {/* Zero-blur artwork-synced top atmospheric light wash */}
-        <div
-          className="pointer-events-none absolute inset-x-0 top-0 h-[440px] z-0 transition-[background] duration-700"
-          style={{
-            background:
-              "radial-gradient(ellipse 84% 62% at 26% -10%, rgba(var(--accent-rgb), 0.165) 0%, rgba(var(--accent-rgb), 0.05) 48%, transparent 78%), radial-gradient(ellipse 52% 46% at 86% -6%, rgba(var(--accent-rgb), 0.085) 0%, transparent 72%)",
+    <div className="h-screen w-screen flex flex-col bg-[#0b0b0a] text-[#f5f5f4] overflow-hidden relative">
+      {/* Main Desktop Workspace (Sidebar + Content + Contextual Right Drawer) */}
+      <div className="flex-1 min-h-0 flex overflow-hidden relative">
+        <Sidebar
+          route={route}
+          playlists={localPlaylists}
+          likedCount={likedIds.size}
+          cachedCount={cachedIds.size}
+          settingsOpen={settingsOpen}
+          onNavigate={navigate}
+          onCreatePlaylist={async (name) => {
+            const created = await api.createPlaylist(name);
+            const all = await api.listPlaylists();
+            setLocalPlaylists(all);
+            navigate({ view: "local_playlist", playlistId: created.id });
+            pushToast(`Created "${created.name}"`, "success");
           }}
+          onOpenSettings={() => setSettingsOpen(true)}
+          onOpenAbout={() => setAboutOpen(true)}
         />
 
-        <TopBar
-          searchInputRef={searchInputRef}
-          initialQuery={route.view === "search" ? route.query : ""}
-          canGoBack={navPos > 0}
-          canGoForward={navPos < navStack.length - 1}
-          eqEnabled={settings.eqEnabled}
-          studioOpen={rightPanel === "studio"}
-          account={account}
-          updateInfo={updateInfo}
-          serverPort={serverPort}
-          serverToken={serverToken}
-          onBack={() => setNavPos((p) => Math.max(0, p - 1))}
-          onForward={() => setNavPos((p) => Math.min(navStack.length - 1, p + 1))}
-          onSubmitSearch={(q) =>
-            navigate({
-              view: "search",
-              query: q,
-              filter: route.view === "search" ? route.filter : "all",
-            })
-          }
-          onToggleStudio={() =>
-            setRightPanel((p) => (p === "studio" ? "none" : "studio"))
-          }
-          onOpenAccount={() => setAccountOpen(true)}
-          onOpenUpdate={() => {
-            if (updateInfo?.releaseUrl) {
-              void api.openExternalUrl(updateInfo.releaseUrl).catch(() => {});
+        <div className="relative flex-1 flex flex-col min-w-0 min-h-0 h-full overflow-hidden bg-[#0e0e0d]">
+          {/* Zero-blur artwork-synced top atmospheric light wash */}
+          <div
+            className="pointer-events-none absolute inset-x-0 top-0 h-[420px] z-0 transition-[background] duration-700"
+            style={{
+              background:
+                "radial-gradient(ellipse 84% 62% at 26% -10%, rgba(var(--accent-rgb), 0.13) 0%, rgba(var(--accent-rgb), 0.04) 48%, transparent 78%), radial-gradient(ellipse 52% 46% at 86% -6%, rgba(var(--accent-rgb), 0.065) 0%, transparent 72%)",
+            }}
+          />
+
+          <TopBar
+            searchInputRef={searchInputRef}
+            initialQuery={route.view === "search" ? route.query : ""}
+            canGoBack={navPos > 0}
+            canGoForward={navPos < navStack.length - 1}
+            eqEnabled={settings.eqEnabled}
+            studioOpen={rightPanel === "studio"}
+            settingsOpen={settingsOpen}
+            account={account}
+            updateInfo={updateInfo}
+            serverPort={serverPort}
+            serverToken={serverToken}
+            onBack={() => setNavPos((p) => Math.max(0, p - 1))}
+            onForward={() => setNavPos((p) => Math.min(navStack.length - 1, p + 1))}
+            onSubmitSearch={(q) =>
+              navigate({
+                view: "search",
+                query: q,
+                filter: route.view === "search" ? route.filter : "all",
+              })
             }
-          }}
-          onDismissUpdate={() => setUpdateInfo(null)}
-          onPlayTrack={(t) => handlePlayTrack(t)}
-          onOpenAlbum={(browseId) => navigate({ view: "album", browseId })}
-          onOpenArtist={(browseId) => navigate({ view: "artist", browseId })}
-          onOpenPlaylist={(browseId) => navigate({ view: "playlist", browseId })}
-        />
+            onToggleStudio={() =>
+              setRightPanel((p) => (p === "studio" ? "none" : "studio"))
+            }
+            onOpenSettings={() => setSettingsOpen(true)}
+            onOpenAccount={() => setAccountOpen(true)}
+            onOpenUpdate={() => {
+              if (updateInfo?.releaseUrl) {
+                void api.openExternalUrl(updateInfo.releaseUrl).catch(() => {});
+              }
+            }}
+            onDismissUpdate={() => setUpdateInfo(null)}
+            onPlayTrack={(t) => handlePlayTrack(t)}
+            onOpenAlbum={(browseId) => navigate({ view: "album", browseId })}
+            onOpenArtist={(browseId) => navigate({ view: "artist", browseId })}
+            onOpenPlaylist={(browseId) => navigate({ view: "playlist", browseId })}
+          />
 
-        <main className="relative z-10 flex-1 overflow-y-auto">
+          <main className="relative z-10 flex-1 min-h-0 overflow-y-auto">
           <div
             key={
               route.view === "search"
@@ -1708,34 +1723,36 @@ export default function App() {
         />
       )}
 
-      {rightPanel === "studio" && (
-        <AudioStudioPanel
-          engine={engineRef.current!}
-          isPlaying={isPlaying}
-          streamInfo={streamInfo}
-          settings={settings}
-          sleepTimer={sleepTimer}
-          sleepTimerLabel={sleepTimerLabel}
-          discordStatus={discordStatus}
-          checkingUpdates={checkingUpdates}
-          onSetSleepTimer={(mode) => {
-            setSleepTimer(mode);
-            if (mode.kind === "off") {
-              pushToast("Sleep timer cancelled", "info");
-            } else if (mode.kind === "end_of_track") {
-              pushToast("Sleep timer set for end of current track", "info");
-            } else {
-              const mins = Math.max(1, Math.round((mode.endsAtMs - Date.now()) / 60_000));
-              pushToast(`Sleep timer set for ${mins} minutes`, "info");
-            }
-          }}
-          onCheckUpdatesNow={() => void runUpdateCheck(true)}
-          onUpdateSettings={updateSettings}
-          onClose={() => setRightPanel("none")}
-        />
-      )}
+        {rightPanel === "studio" && (
+          <AudioStudioPanel
+            engine={engineRef.current!}
+            isPlaying={isPlaying}
+            streamInfo={streamInfo}
+            settings={settings}
+            sleepTimer={sleepTimer}
+            sleepTimerLabel={sleepTimerLabel}
+            onSetSleepTimer={(mode) => {
+              setSleepTimer(mode);
+              if (mode.kind === "off") {
+                pushToast("Sleep timer cancelled", "info");
+              } else if (mode.kind === "end_of_track") {
+                pushToast("Sleep timer set for end of current track", "info");
+              } else {
+                const mins = Math.max(1, Math.round((mode.endsAtMs - Date.now()) / 60_000));
+                pushToast(`Sleep timer set for ${mins} minutes`, "info");
+              }
+            }}
+            onUpdateSettings={updateSettings}
+            onOpenSettings={() => {
+              setRightPanel("none");
+              setSettingsOpen(true);
+            }}
+            onClose={() => setRightPanel("none")}
+          />
+        )}
+      </div>
 
-      {/* Floating Bottom Dock Player */}
+      {/* Native Docked Bottom Player Bar */}
       {!lyricsOpen && (
         <PlayerBar
           engine={engineRef.current}
@@ -1850,6 +1867,17 @@ export default function App() {
         onOpenAlbum={(browseId) => navigate({ view: "album", browseId })}
       />
 
+      {/* Native Desktop Settings Dialog */}
+      <SettingsModal
+        open={settingsOpen}
+        settings={settings}
+        discordStatus={discordStatus}
+        checkingUpdates={checkingUpdates}
+        onUpdateSettings={updateSettings}
+        onCheckUpdatesNow={() => void runUpdateCheck(true)}
+        onClose={() => setSettingsOpen(false)}
+      />
+
       {/* About & Upstream Credits Sheet */}
       <AboutModal open={aboutOpen} onClose={() => setAboutOpen(false)} />
 
@@ -1873,14 +1901,14 @@ export default function App() {
 
       {/* Minimal Toasts */}
       {toasts.length > 0 && (
-        <div className="fixed bottom-24 right-5 z-[60] flex flex-col gap-2 pointer-events-none">
+        <div className="fixed bottom-[98px] right-5 z-[80] flex flex-col gap-2 pointer-events-none">
           {toasts.map((t) => (
             <div
               key={t.id}
-              className={`popover-enter px-4 py-2.5 rounded-full text-xs font-medium shadow-2xl border ${
+              className={`popover-enter px-4 py-2 rounded-xl text-xs font-medium shadow-[0_14px_34px_rgba(0,0,0,0.6)] ring-1 ${
                 t.tone === "error"
-                  ? "bg-[#2a1515] border-[#e98c8c]/30 text-[#f5c2c2]"
-                  : "bg-[#1c1c1b] border-white/[0.1] text-[#f5f5f4]"
+                  ? "bg-[#281515] ring-[#e98c8c]/28 text-[#f5c2c2]"
+                  : "bg-[#1a1a18] ring-white/[0.08] text-[#f5f5f4]"
               }`}
             >
               {t.text}

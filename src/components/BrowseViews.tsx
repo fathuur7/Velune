@@ -1,15 +1,22 @@
-import { useMemo, useRef } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  Disc3,
+  Download,
+  Heart,
+  ListEnd,
+  ListPlus,
   Loader2,
-  Mic2,
+  MoreVertical,
   Pause,
   Play,
+  Plus,
   RefreshCw,
   Search as SearchIcon,
-  Shuffle,
-  ArrowUpRight,
+  User,
 } from "lucide-react";
 import type {
   BrowseItem,
@@ -24,7 +31,7 @@ import type {
 import { artistNames, formatDuration } from "../api/tauri";
 import { MediaCard } from "./MediaCard";
 import { TrackRow } from "./TrackRow";
-import { EqualizerBars } from "./CustomControls";
+import { EqualizerBars, HeartLikeButton } from "./CustomControls";
 
 export interface TrackActionProps {
   currentVideoId: string | null;
@@ -69,379 +76,731 @@ const MOOD_CHIPS = [
   "Energize",
 ] as const;
 
-function SpotlightHero({
+function useHorizontalScroll(itemCount: number) {
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const [canLeft, setCanLeft] = useState(false);
+  const [canRight, setCanRight] = useState(false);
+
+  const syncEdges = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const maxScroll = el.scrollWidth - el.clientWidth;
+    setCanLeft(el.scrollLeft > 4);
+    setCanRight(maxScroll - el.scrollLeft > 4);
+  }, []);
+
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    syncEdges();
+    const onScroll = () => syncEdges();
+    el.addEventListener("scroll", onScroll, { passive: true });
+    const ro = new ResizeObserver(syncEdges);
+    ro.observe(el);
+    return () => {
+      el.removeEventListener("scroll", onScroll);
+      ro.disconnect();
+    };
+  }, [syncEdges, itemCount]);
+
+  const scrollByPage = useCallback((direction: -1 | 1) => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const step = Math.max(360, Math.round(el.clientWidth * 0.78));
+    el.scrollBy({ left: direction * step, behavior: "smooth" });
+  }, []);
+
+  return { scrollRef, canLeft, canRight, scrollByPage };
+}
+
+function ScrollControls({
+  canLeft,
+  canRight,
+  onLeft,
+  onRight,
+}: {
+  canLeft: boolean;
+  canRight: boolean;
+  onLeft: () => void;
+  onRight: () => void;
+}) {
+  if (!canLeft && !canRight) return null;
+  return (
+    <div className="flex items-center gap-1">
+      <button
+        type="button"
+        onClick={onLeft}
+        disabled={!canLeft}
+        className="pressable w-8 h-8 rounded-full flex items-center justify-center bg-white/[0.045] text-[#c8c5bf] hover:text-[#f5f5f4] hover:bg-white/[0.1] disabled:opacity-25 disabled:hover:bg-white/[0.045] disabled:hover:text-[#c8c5bf] disabled:cursor-default focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/60"
+        title="Scroll left"
+        aria-label="Scroll left"
+      >
+        <ChevronLeft className="w-4 h-4" />
+      </button>
+      <button
+        type="button"
+        onClick={onRight}
+        disabled={!canRight}
+        className="pressable w-8 h-8 rounded-full flex items-center justify-center bg-white/[0.045] text-[#c8c5bf] hover:text-[#f5f5f4] hover:bg-white/[0.1] disabled:opacity-25 disabled:hover:bg-white/[0.045] disabled:hover:text-[#c8c5bf] disabled:cursor-default focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/60"
+        title="Scroll right"
+        aria-label="Scroll right"
+      >
+        <ChevronRight className="w-4 h-4" />
+      </button>
+    </div>
+  );
+}
+
+/** Compact "Listen again" horizontal row sourced strictly from real local history / library tracks */
+function ListenAgainRow({
   spotlight,
-  homeData,
+  hasFeedListenAgain,
   actions,
 }: {
   spotlight: HomeSpotlightData;
-  homeData: HomePageData | null;
+  hasFeedListenAgain: boolean;
   actions: TrackActionProps;
 }) {
-  const {
-    currentTrack,
-    isPlaying,
-    queue,
-    queueIndex,
-    featuredPlaylist,
-    likedTracks,
-    history,
-    onTogglePlay,
-    onOpenLyrics,
-    onOpenLocalPlaylist,
-  } = spotlight;
+  const { history, featuredPlaylist, likedTracks, isPlaying, onTogglePlay, onOpenLocalPlaylist } =
+    spotlight;
 
-  // Gather real playable songs from Home feed as fallback when user library is brand new
-  const homeSongs = useMemo(() => {
-    if (!homeData) return [] as Track[];
-    const list: Track[] = [];
+  const tracks = useMemo(() => {
+    const out: Track[] = [];
     const seen = new Set<string>();
-    for (const sec of homeData.sections) {
-      for (const item of sec.items) {
-        if (item.kind === "song" && !seen.has(item.track.videoId)) {
-          seen.add(item.track.videoId);
-          list.push(item.track);
-          if (list.length >= 12) return list;
-        }
-      }
-    }
-    return list;
-  }, [homeData]);
-
-  // First non-song hero item as last-resort visual centerpiece
-  const firstHeroBrowseItem = useMemo(() => {
-    if (!homeData) return null;
-    for (const sec of homeData.sections) {
-      for (const item of sec.items) {
-        if (item.kind !== "artist") return item;
-      }
-    }
-    return null;
-  }, [homeData]);
-
-  // Determine the Spotlight subject strictly from real observed state (zero fake data)
-  const playlistTracks = featuredPlaylist?.tracks ?? [];
-  const hasPlaylist = featuredPlaylist && playlistTracks.length > 0;
-
-  // Deduplicated quick-pick tray tracks for right column (up to 4)
-  const { trayHeading, trayTracks, trayContext } = useMemo(() => {
-    if (currentTrack) {
-      const upcoming = queueIndex >= 0 ? queue.slice(queueIndex + 1, queueIndex + 5) : [];
-      if (upcoming.length > 0) {
-        return { trayHeading: "Up next", trayTracks: upcoming, trayContext: queue };
-      }
-      if (hasPlaylist) {
-        const picks = playlistTracks
-          .filter((t) => t.videoId !== currentTrack.videoId)
-          .slice(0, 4);
-        return {
-          trayHeading: featuredPlaylist.playlist.name,
-          trayTracks: picks,
-          trayContext: playlistTracks,
-        };
-      }
-    }
-
-    if (hasPlaylist) {
-      return {
-        trayHeading: "Quick picks from mix",
-        trayTracks: playlistTracks.slice(0, 4),
-        trayContext: playlistTracks,
-      };
-    }
-
-    if (likedTracks.length > 0) {
-      return {
-        trayHeading: "Liked songs",
-        trayTracks: likedTracks.slice(0, 4),
-        trayContext: likedTracks,
-      };
-    }
-
-    if (history.length > 0) {
-      const dedup: Track[] = [];
-      const seen = new Set<string>();
-      for (const h of history) {
-        if (!seen.has(h.track.videoId)) {
-          seen.add(h.track.videoId);
-          dedup.push(h.track);
-          if (dedup.length >= 4) break;
-        }
-      }
-      return { trayHeading: "Recently played", trayTracks: dedup, trayContext: dedup };
-    }
-
-    return {
-      trayHeading: "Featured tracks",
-      trayTracks: homeSongs.slice(0, 4),
-      trayContext: homeSongs,
+    const pushUnique = (t: Track) => {
+      if (out.length >= 12 || seen.has(t.videoId)) return;
+      seen.add(t.videoId);
+      out.push(t);
     };
-  }, [currentTrack, queue, queueIndex, hasPlaylist, featuredPlaylist, playlistTracks, likedTracks, history, homeSongs]);
 
-  // Compute unique top artist names from a playlist dynamically
-  const playlistArtistSummary = useMemo(() => {
-    if (!hasPlaylist) return "";
-    const names: string[] = [];
-    const seen = new Set<string>();
-    for (const t of playlistTracks) {
-      for (const a of t.artists) {
-        const clean = a.name.trim();
-        if (clean && !seen.has(clean.toLowerCase())) {
-          seen.add(clean.toLowerCase());
-          names.push(clean);
-          if (names.length >= 4) return names.join(" · ");
-        }
-      }
+    for (const h of history) pushUnique(h.track);
+    if (featuredPlaylist) {
+      for (const t of featuredPlaylist.tracks) pushUnique(t);
     }
-    return names.join(" · ");
-  }, [hasPlaylist, playlistTracks]);
+    for (const t of likedTracks) pushUnique(t);
+    return out;
+  }, [history, featuredPlaylist, likedTracks]);
 
-  // Nothing loaded yet at all
-  if (!currentTrack && !hasPlaylist && !firstHeroBrowseItem && homeSongs.length === 0) {
-    return null;
-  }
+  const { scrollRef, canLeft, canRight, scrollByPage } = useHorizontalScroll(tracks.length);
 
-  let eyebrow = "";
-  let headline = "";
-  let subtitle = "";
-  let artwork = "";
-  let primaryLabel = "Play";
-  let onPrimary: () => void = () => {};
-  let secondaryLabel: string | null = null;
-  let onSecondary: (() => void) | null = null;
-  let tertiaryLabel: string | null = null;
-  let onTertiary: (() => void) | null = null;
+  if (tracks.length === 0) return null;
 
-  if (currentTrack) {
-    eyebrow = isPlaying ? "Now playing" : "Continue listening";
-    headline = currentTrack.title;
-    subtitle = [
-      artistNames(currentTrack),
-      currentTrack.album?.name,
-      currentTrack.durationSeconds ? formatDuration(currentTrack.durationSeconds) : null,
-    ]
-      .filter(Boolean)
-      .join(" · ");
-    artwork = currentTrack.thumbnail;
-    primaryLabel = isPlaying ? "Pause" : "Resume";
-    onPrimary = onTogglePlay;
-    secondaryLabel = "Stage & Lyrics";
-    onSecondary = onOpenLyrics;
-  } else if (hasPlaylist) {
-    eyebrow = `Your playlist · ${playlistTracks.length} tracks`;
-    headline = featuredPlaylist.playlist.name;
-    subtitle = playlistArtistSummary || `${playlistTracks.length} curated songs`;
-    artwork =
-      featuredPlaylist.playlist.coverThumbnail || playlistTracks[0]?.thumbnail || "";
-    primaryLabel = "Play mix";
-    onPrimary = () => actions.onPlayTrack(playlistTracks[0], playlistTracks);
-    secondaryLabel = "Shuffle";
-    onSecondary = () => {
-      const shuffled = [...playlistTracks].sort(() => Math.random() - 0.5);
-      actions.onPlayTrack(shuffled[0], shuffled);
-    };
-    tertiaryLabel = "Open";
-    onTertiary = () => onOpenLocalPlaylist(featuredPlaylist.playlist.id);
-  } else if (homeSongs.length > 0) {
-    const lead = homeSongs[0];
-    eyebrow = "Featured listening";
-    headline = lead.title;
-    subtitle = artistNames(lead);
-    artwork = lead.thumbnail;
-    primaryLabel = "Play now";
-    onPrimary = () => actions.onPlayTrack(lead, homeSongs);
-  } else if (firstHeroBrowseItem) {
-    eyebrow =
-      firstHeroBrowseItem.kind === "album"
-        ? "Featured album"
-        : firstHeroBrowseItem.kind === "playlist"
-          ? "Featured playlist"
-          : "Featured track";
-    headline =
-      firstHeroBrowseItem.kind === "song"
-        ? firstHeroBrowseItem.track.title
-        : firstHeroBrowseItem.title;
-    subtitle =
-      firstHeroBrowseItem.kind === "song"
-        ? artistNames(firstHeroBrowseItem.track)
-        : firstHeroBrowseItem.kind === "playlist"
-          ? firstHeroBrowseItem.author
-          : firstHeroBrowseItem.subtitle;
-    artwork =
-      firstHeroBrowseItem.kind === "song"
-        ? firstHeroBrowseItem.track.thumbnail
-        : firstHeroBrowseItem.thumbnail;
-    primaryLabel = "Explore";
-    onPrimary = () => {
-      if (firstHeroBrowseItem.kind === "song") actions.onPlayTrack(firstHeroBrowseItem.track);
-      else if (firstHeroBrowseItem.kind === "album")
-        actions.onOpenAlbum(firstHeroBrowseItem.browseId);
-      else actions.onOpenPlaylist(firstHeroBrowseItem.browseId);
-    };
-  }
+  const heading = hasFeedListenAgain ? "Recently played" : "Listen again";
+  const showPlaylistLink =
+    history.length === 0 && featuredPlaylist !== null && featuredPlaylist.tracks.length > 0;
 
   return (
-    <section className="reveal-up velune-bezel">
+    <section className="shelf-section reveal-up space-y-3">
+      <div className="flex items-end justify-between gap-4">
+        <div className="min-w-0">
+          <h2 className="font-display text-[20px] font-semibold tracking-[-0.02em] leading-tight text-[#f5f5f4]">
+            {heading}
+          </h2>
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0">
+          {showPlaylistLink && featuredPlaylist && (
+            <button
+              type="button"
+              onClick={() => onOpenLocalPlaylist(featuredPlaylist.playlist.id)}
+              className="pressable px-3 py-1.5 rounded-full text-[12px] font-medium text-[#b8b5af] bg-white/[0.05] hover:bg-white/[0.1] hover:text-[#f5f5f4] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/60"
+            >
+              {featuredPlaylist.playlist.name}
+            </button>
+          )}
+          <ScrollControls
+            canLeft={canLeft}
+            canRight={canRight}
+            onLeft={() => scrollByPage(-1)}
+            onRight={() => scrollByPage(1)}
+          />
+        </div>
+      </div>
+
       <div
-        className="velune-bezel-inner relative overflow-hidden"
-        style={{
-          background:
-            "radial-gradient(ellipse 68% 125% at 14% 18%, rgba(var(--accent-rgb), 0.22) 0%, rgba(var(--accent-rgb), 0.07) 42%, transparent 72%), linear-gradient(112deg, var(--tonal-bg) 0%, #141312 52%, #0e0e0d 100%)",
-        }}
+        ref={scrollRef}
+        className="flex gap-4 overflow-x-auto pt-1 pb-1.5 no-scrollbar scroll-smooth"
       >
-        {/* Asymmetric widescreen grid */}
-        <div className="relative z-10 grid grid-cols-1 lg:grid-cols-12 gap-6 p-5 sm:p-6 items-center">
-          {/* Left focal editorial card (7 cols) */}
-          <div className="lg:col-span-7 flex flex-col sm:flex-row items-start sm:items-center gap-5 min-w-0">
-            <div className="relative shrink-0 p-[3px] rounded-[22px] bg-white/[0.08] ring-1 ring-white/[0.12] shadow-[0_22px_48px_rgba(0,0,0,0.58)]">
+        {tracks.map((track) => {
+          const isCurrent = actions.currentVideoId === track.videoId;
+          const activePlaying = isCurrent && isPlaying;
+          return (
+            <button
+              key={track.videoId}
+              type="button"
+              onClick={() => {
+                if (isCurrent) onTogglePlay();
+                else actions.onPlayTrack(track, tracks);
+              }}
+              className="pressable group w-[136px] shrink-0 text-left rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/60"
+            >
               <div
-                key={artwork || headline}
-                className="track-swap w-[144px] h-[144px] xl:w-[164px] xl:h-[164px] rounded-[19px] overflow-hidden bg-[#1b1b1a]"
+                className="relative w-full aspect-square mb-2 transition-transform duration-300 group-hover:-translate-y-0.5"
+                style={{ transitionTimingFunction: "var(--ease-out)" }}
               >
-                {artwork ? (
-                  <img
-                    src={artwork}
-                    alt={headline}
-                    className="w-full h-full object-cover"
+                <div className="relative w-full h-full rounded-xl overflow-hidden bg-[#171716] shadow-[0_6px_18px_rgba(0,0,0,0.34)] group-hover:shadow-[0_12px_26px_rgba(0,0,0,0.5)] transition-shadow duration-300">
+                  {track.thumbnail ? (
+                    <img
+                      src={track.thumbnail}
+                      alt={track.title}
+                      loading="lazy"
+                      decoding="async"
+                      className="w-full h-full object-cover transition-transform duration-500 ease-out group-hover:scale-[1.04]"
+                    />
+                  ) : (
+                    <div className="w-full h-full bg-[#191918] flex items-center justify-center text-[#52504c]">
+                      <Disc3 className="w-7 h-7" strokeWidth={1.5} />
+                    </div>
+                  )}
+
+                  <div
+                    className="absolute inset-0 bg-gradient-to-t from-black/45 via-transparent to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-200 pointer-events-none"
+                    aria-hidden="true"
                   />
-                ) : (
-                  <div className="w-full h-full bg-[#1e1e1c]" />
-                )}
-              </div>
-            </div>
 
-            <div className="min-w-0 flex-1 space-y-3">
-              <div className="inline-flex items-center gap-2 text-[12px] font-medium text-[var(--accent)]">
-                {currentTrack && isPlaying && <EqualizerBars playing={true} className="h-3" />}
-                <span>{eyebrow}</span>
-              </div>
+                  {isCurrent && (
+                    <div className="absolute left-2 bottom-2 px-2 py-1 rounded-full bg-black/72 backdrop-blur-sm flex items-center">
+                      <EqualizerBars playing={activePlaying} className="h-2.5" />
+                    </div>
+                  )}
+                </div>
 
-              <div className="space-y-1">
-                <h1 className="font-display text-[26px] xl:text-[31px] font-bold tracking-[-0.03em] leading-[1.12] text-[#fafaf9] line-clamp-2">
-                  {headline}
-                </h1>
-                {subtitle && (
-                  <p className="text-[13.5px] text-[#b4b0a8] truncate">{subtitle}</p>
-                )}
-              </div>
-
-              {/* Tactile primary + secondary pill cluster */}
-              <div className="flex flex-wrap items-center gap-2 pt-1">
-                <button
-                  type="button"
-                  onClick={onPrimary}
-                  className="pressable group inline-flex items-center gap-2.5 pl-5 pr-2 py-1.5 rounded-full bg-[#f5f5f4] text-[#0b0b0b] text-[13.5px] font-semibold shadow-[0_8px_24px_rgba(0,0,0,0.35)] hover:brightness-95"
+                <div
+                  className="absolute right-2 bottom-2 w-9 h-9 rounded-full bg-[#f5f5f4] text-[#0b0b0a] shadow-[0_8px_20px_rgba(0,0,0,0.52)] flex items-center justify-center opacity-0 translate-y-1.5 scale-95 group-hover:opacity-100 group-hover:translate-y-0 group-hover:scale-100 group-focus-visible:opacity-100 group-focus-visible:translate-y-0 group-focus-visible:scale-100 transition-[opacity,transform] duration-200 pointer-events-none"
+                  style={{ transitionTimingFunction: "var(--ease-out)" }}
+                  aria-hidden="true"
                 >
-                  <span>{primaryLabel}</span>
-                  <span className="w-7 h-7 rounded-full bg-black/10 flex items-center justify-center transition-transform duration-200 group-hover:scale-105">
-                    {currentTrack && isPlaying ? (
-                      <Pause className="w-3.5 h-3.5 fill-current" />
-                    ) : (
-                      <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
-                    )}
-                  </span>
-                </button>
-
-                {secondaryLabel && onSecondary && (
-                  <button
-                    type="button"
-                    onClick={onSecondary}
-                    className="pressable velune-specular inline-flex items-center gap-2 px-4 py-2.5 rounded-full text-[13px] font-medium text-[var(--accent)] hover:brightness-110"
-                    style={{
-                      background: "var(--pill-bg)",
-                      border: "1px solid var(--pill-border)",
-                    }}
-                  >
-                    {currentTrack ? (
-                      <Mic2 className="w-3.5 h-3.5" />
-                    ) : (
-                      <Shuffle className="w-3.5 h-3.5" />
-                    )}
-                    {secondaryLabel}
-                  </button>
-                )}
-
-                {tertiaryLabel && onTertiary && (
-                  <button
-                    type="button"
-                    onClick={onTertiary}
-                    className="pressable inline-flex items-center gap-1 px-3.5 py-2.5 rounded-full text-[13px] font-medium text-[#d6d3ce] bg-white/[0.06] hover:bg-white/[0.11] border border-white/[0.07]"
-                  >
-                    {tertiaryLabel}
-                    <ArrowUpRight className="w-3.5 h-3.5 opacity-75" />
-                  </button>
-                )}
+                  {activePlaying ? (
+                    <Pause className="w-3.5 h-3.5 fill-current" />
+                  ) : (
+                    <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
+                  )}
+                </div>
               </div>
-            </div>
+
+              <div className="space-y-0.5 px-0.5 text-left">
+                <div
+                  className={`text-[13px] font-medium leading-[1.35] truncate transition-colors duration-150 ${
+                    isCurrent
+                      ? "text-[var(--accent)]"
+                      : "text-[#f5f5f4] group-hover:text-white"
+                  }`}
+                >
+                  {track.title}
+                </div>
+                <div className="text-[11.5px] leading-[1.35] text-[#8f8c86] truncate">
+                  {artistNames(track)}
+                </div>
+              </div>
+            </button>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
+/** Compact YouTube Music Desktop Quick Pick track row with portal overflow menu */
+const QuickPickRow = memo(function QuickPickRow({
+  track,
+  contextTracks,
+  actions,
+  onTogglePlay,
+}: {
+  track: Track;
+  contextTracks: Track[];
+  actions: TrackActionProps;
+  onTogglePlay?: () => void;
+}) {
+  const isCurrent = actions.currentVideoId === track.videoId;
+  const activePlaying = isCurrent && actions.isPlaying;
+  const isLiked = actions.likedIds.has(track.videoId);
+  const isPinned = actions.pinnedIds.has(track.videoId);
+  const isCached = actions.cachedIds.has(track.videoId);
+  const isDownloading = actions.downloadingIds.has(track.videoId);
+
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [playlistMenuOpen, setPlaylistMenuOpen] = useState(false);
+  const [menuPos, setMenuPos] = useState<{
+    top?: number;
+    bottom?: number;
+    left: number;
+    originClass: string;
+  } | null>(null);
+
+  const moreBtnRef = useRef<HTMLButtonElement | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+
+  const closeMenu = useCallback(() => {
+    setMenuOpen(false);
+    setPlaylistMenuOpen(false);
+  }, []);
+
+  const toggleMenu = () => {
+    if (menuOpen) {
+      closeMenu();
+      return;
+    }
+    const rect = moreBtnRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    const menuWidth = 204;
+    const approxHeight = 250;
+    const left = Math.max(12, Math.min(window.innerWidth - menuWidth - 12, rect.right - menuWidth));
+    const openUpward = rect.bottom + approxHeight > window.innerHeight - 16;
+
+    setMenuPos(
+      openUpward
+        ? {
+            bottom: window.innerHeight - rect.top + 6,
+            left,
+            originClass: "origin-bottom-right",
+          }
+        : {
+            top: rect.bottom + 6,
+            left,
+            originClass: "origin-top-right",
+          }
+    );
+    setMenuOpen(true);
+    setPlaylistMenuOpen(false);
+  };
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const handleOutside = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (
+        menuRef.current &&
+        !menuRef.current.contains(target) &&
+        moreBtnRef.current &&
+        !moreBtnRef.current.contains(target)
+      ) {
+        closeMenu();
+      }
+    };
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") closeMenu();
+    };
+    const handleResize = () => closeMenu();
+    const handleScroll = (e: Event) => {
+      if (menuRef.current && e.target instanceof Node && menuRef.current.contains(e.target)) {
+        return;
+      }
+      closeMenu();
+    };
+
+    document.addEventListener("mousedown", handleOutside);
+    document.addEventListener("keydown", handleKey);
+    window.addEventListener("resize", handleResize);
+    window.addEventListener("scroll", handleScroll, true);
+    return () => {
+      document.removeEventListener("mousedown", handleOutside);
+      document.removeEventListener("keydown", handleKey);
+      window.removeEventListener("resize", handleResize);
+      window.removeEventListener("scroll", handleScroll, true);
+    };
+  }, [menuOpen, closeMenu]);
+
+  const handlePrimaryPlay = () => {
+    if (isCurrent && onTogglePlay) {
+      onTogglePlay();
+    } else {
+      actions.onPlayTrack(track, contextTracks);
+    }
+  };
+
+  const primaryArtistBrowseId = track.artists.find((a) => a.browseId)?.browseId ?? null;
+  const albumBrowseId = track.album?.browseId ?? null;
+
+  return (
+    <div
+      onDoubleClick={handlePrimaryPlay}
+      className={`group relative flex items-center gap-3 px-2 py-1.5 rounded-lg transition-colors duration-150 select-none ${
+        isCurrent
+          ? "bg-white/[0.06] hover:bg-white/[0.08]"
+          : menuOpen
+            ? "bg-white/[0.05]"
+            : "hover:bg-white/[0.05]"
+      }`}
+    >
+      {/* Crisp 48x48 rounded-lg artwork with active indicator & hover play overlay */}
+      <button
+        type="button"
+        onClick={handlePrimaryPlay}
+        className="pressable group/art relative w-12 h-12 rounded-lg overflow-hidden shrink-0 bg-[#1a1a19] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/60"
+        title={activePlaying ? "Pause" : `Play ${track.title}`}
+        aria-label={activePlaying ? `Pause ${track.title}` : `Play ${track.title}`}
+      >
+        {track.thumbnail ? (
+          <img
+            src={track.thumbnail}
+            alt={track.title}
+            loading="lazy"
+            decoding="async"
+            className="w-full h-full object-cover"
+          />
+        ) : (
+          <div className="w-full h-full bg-[#1f1f1d] flex items-center justify-center text-[#52504c]">
+            <Disc3 className="w-5 h-5" strokeWidth={1.6} />
           </div>
+        )}
 
-          {/* Right recessed glass quick-play tray (5 cols) */}
-          {trayTracks.length > 0 && (
-            <div className="lg:col-span-5 rounded-[18px] bg-black/42 border border-white/[0.065] velune-specular p-3 space-y-1.5">
-              <div className="flex items-center justify-between px-2 pb-1">
-                <span className="text-[11.5px] font-medium text-[#9b9994] truncate">
-                  {trayHeading}
-                </span>
-                <span className="font-num text-[11px] text-[#66635e]">
-                  {trayTracks.length} tracks
-                </span>
-              </div>
+        {/* Active playing indicator at rest */}
+        {isCurrent && (
+          <div className="absolute inset-0 bg-black/48 flex items-center justify-center group-hover:opacity-0 group-focus-visible/art:opacity-0 transition-opacity duration-150">
+            <EqualizerBars playing={activePlaying} className="h-3.5" />
+          </div>
+        )}
 
-              <div className="space-y-0.5">
-                {trayTracks.map((track, idx) => {
-                  const active = actions.currentVideoId === track.videoId;
-                  return (
-                    <button
-                      key={`${track.videoId}-${idx}`}
-                      type="button"
-                      onClick={() => actions.onPlayTrack(track, trayContext)}
-                      className={`pressable group w-full flex items-center gap-3 px-2 py-1.5 rounded-xl text-left ${
-                        active
-                          ? "bg-[var(--pill-bg)] ring-1 ring-[var(--pill-border)]"
-                          : "hover:bg-white/[0.06]"
-                      }`}
-                    >
-                      <div className="relative w-10 h-10 rounded-lg overflow-hidden bg-[#1e1e1c] shrink-0 ring-1 ring-white/[0.08]">
-                        {track.thumbnail && (
-                          <img
-                            src={track.thumbnail}
-                            alt={track.title}
-                            loading="lazy"
-                            className="w-full h-full object-cover"
-                          />
-                        )}
-                        <div className="absolute inset-0 bg-black/45 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity duration-150">
-                          <Play className="w-3.5 h-3.5 text-white fill-white ml-0.5" />
-                        </div>
-                      </div>
-
-                      <div className="min-w-0 flex-1">
-                        <div
-                          className={`text-[13px] font-medium truncate ${
-                            active ? "text-[var(--accent)]" : "text-[#f5f5f4]"
-                          }`}
-                        >
-                          {track.title}
-                        </div>
-                        <div className="text-[11.5px] text-[#9b9994] truncate">
-                          {artistNames(track)}
-                        </div>
-                      </div>
-
-                      {active && isPlaying ? (
-                        <EqualizerBars playing={true} className="h-3 shrink-0 mr-1" />
-                      ) : (
-                        <span className="font-num text-[11px] text-[#66635e] shrink-0 pr-0.5">
-                          {formatDuration(track.durationSeconds)}
-                        </span>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
+        {/* Hover play / pause overlay */}
+        <div className="absolute inset-0 bg-black/55 opacity-0 group-hover:opacity-100 group-focus-visible/art:opacity-100 flex items-center justify-center transition-opacity duration-150">
+          {activePlaying && onTogglePlay ? (
+            <Pause className="w-4 h-4 text-white fill-white" />
+          ) : (
+            <Play className="w-4 h-4 text-white fill-white ml-0.5" />
           )}
         </div>
+      </button>
+
+      {/* Bold single-line title + muted artist & tabular duration */}
+      <div className="min-w-0 flex-1 pr-1">
+        <div className="flex items-center gap-1.5 min-w-0">
+          <button
+            type="button"
+            onClick={handlePrimaryPlay}
+            className={`truncate text-[13.5px] font-semibold leading-[1.3] text-left focus-visible:outline-none focus-visible:underline ${
+              isCurrent
+                ? "text-[var(--accent)]"
+                : "text-[#f5f5f4] group-hover:text-white"
+            }`}
+          >
+            {track.title}
+          </button>
+
+          {track.isExplicit && (
+            <span
+              className="px-1 py-[1px] text-[9px] font-semibold leading-none rounded bg-white/[0.09] text-[#a09d97] shrink-0"
+              aria-label="Explicit"
+            >
+              E
+            </span>
+          )}
+
+          {isPinned && (
+            <CheckCircle2
+              className="w-3 h-3 text-[#8cc49e] shrink-0"
+              aria-label="Downloaded offline"
+            />
+          )}
+
+          {!isPinned && isCached && (
+            <span
+              className="w-1.5 h-1.5 rounded-full bg-white/30 shrink-0"
+              title="Cached locally"
+            />
+          )}
+        </div>
+
+        <div className="flex items-center gap-1.5 text-[12px] leading-[1.35] text-[#94918b] mt-0.5 min-w-0">
+          <span className="truncate min-w-0">
+            {track.artists.length > 0 ? (
+              track.artists.map((ar, idx) => (
+                <span key={`${ar.name}-${idx}`}>
+                  {idx > 0 && ", "}
+                  {ar.browseId ? (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        actions.onOpenArtist(ar.browseId!);
+                      }}
+                      onDoubleClick={(e) => e.stopPropagation()}
+                      className="hover:text-[#f5f5f4] hover:underline"
+                    >
+                      {ar.name}
+                    </button>
+                  ) : (
+                    ar.name
+                  )}
+                </span>
+              ))
+            ) : (
+              artistNames(track)
+            )}
+          </span>
+
+          {track.durationSeconds != null && (
+            <>
+              <span className="text-[#5e5c57] shrink-0" aria-hidden="true">
+                ·
+              </span>
+              <span className="font-num text-[#7e7b75] shrink-0">
+                {formatDuration(track.durationSeconds)}
+              </span>
+            </>
+          )}
+        </div>
+      </div>
+
+      {/* Subtle resting liked mark (hides cleanly when hover actions appear) */}
+      {isLiked && !menuOpen && (
+        <Heart
+          className="w-3.5 h-3.5 text-[#e98c8c]/85 fill-current shrink-0 mr-1 group-hover:opacity-0 group-focus-within:opacity-0 transition-opacity duration-150 pointer-events-none"
+          aria-hidden="true"
+        />
+      )}
+
+      {/* Clean hover action bar (like / queue / more) */}
+      <div
+        onDoubleClick={(e) => e.stopPropagation()}
+        className={`absolute right-1.5 top-1/2 -translate-y-1/2 flex items-center gap-0.5 px-1 py-0.5 rounded-lg bg-[#1a1a19]/95 backdrop-blur-sm shadow-[0_6px_18px_rgba(0,0,0,0.45)] transition-opacity duration-150 ${
+          menuOpen
+            ? "opacity-100 pointer-events-auto"
+            : "opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto"
+        }`}
+      >
+        <HeartLikeButton
+          isLiked={isLiked}
+          onClick={() => actions.onToggleLike(track)}
+          iconClassName="w-3.5 h-3.5"
+          paddingClass="p-1.5"
+          likedColorClass="text-[#e98c8c] hover:bg-white/[0.08]"
+          unlikedColorClass="text-[#a09d97] hover:text-[#f5f5f4] hover:bg-white/[0.08]"
+        />
+
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            actions.onAddToQueue(track);
+          }}
+          className="pressable p-1.5 rounded-full text-[#a09d97] hover:text-[#f5f5f4] hover:bg-white/[0.08] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/60"
+          title="Add to queue"
+          aria-label="Add to queue"
+        >
+          <ListPlus className="w-3.5 h-3.5" />
+        </button>
+
+        <button
+          ref={moreBtnRef}
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            toggleMenu();
+          }}
+          className={`pressable p-1.5 rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/60 ${
+            menuOpen
+              ? "text-[#f5f5f4] bg-white/[0.1]"
+              : "text-[#a09d97] hover:text-[#f5f5f4] hover:bg-white/[0.08]"
+          }`}
+          title="More options"
+          aria-label="More options"
+          aria-expanded={menuOpen}
+        >
+          <MoreVertical className="w-3.5 h-3.5" />
+        </button>
+      </div>
+
+      {/* Portal overflow menu so horizontal scroll container never clips row 4 or edges */}
+      {menuOpen &&
+        menuPos &&
+        createPortal(
+          <div
+            ref={menuRef}
+            className={`popover-enter ${menuPos.originClass} fixed z-50 w-[204px] rounded-xl bg-[#1b1b1a] border border-white/[0.08] shadow-[0_20px_48px_rgba(0,0,0,0.75)] py-1.5 text-[12.5px]`}
+            style={{
+              left: `${menuPos.left}px`,
+              top: menuPos.top !== undefined ? `${menuPos.top}px` : undefined,
+              bottom: menuPos.bottom !== undefined ? `${menuPos.bottom}px` : undefined,
+            }}
+          >
+            <button
+              type="button"
+              onClick={() => {
+                actions.onPlayNext(track);
+                closeMenu();
+              }}
+              className="w-full px-3.5 py-2 flex items-center gap-2.5 text-left hover:bg-white/[0.07] text-[#f5f5f4]"
+            >
+              <ListPlus className="w-4 h-4 text-[#94918b]" />
+              Play next
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                actions.onAddToQueue(track);
+                closeMenu();
+              }}
+              className="w-full px-3.5 py-2 flex items-center gap-2.5 text-left hover:bg-white/[0.07] text-[#f5f5f4]"
+            >
+              <ListEnd className="w-4 h-4 text-[#94918b]" />
+              Add to queue
+            </button>
+
+            {!isPinned && (
+              <button
+                type="button"
+                disabled={isDownloading}
+                onClick={() => {
+                  actions.onDownload(track);
+                  closeMenu();
+                }}
+                className="w-full px-3.5 py-2 flex items-center gap-2.5 text-left hover:bg-white/[0.07] text-[#f5f5f4] disabled:opacity-50"
+              >
+                {isDownloading ? (
+                  <Loader2 className="w-4 h-4 animate-spin text-[var(--accent)]" />
+                ) : (
+                  <Download className="w-4 h-4 text-[#94918b]" />
+                )}
+                {isDownloading ? "Downloading…" : "Download offline"}
+              </button>
+            )}
+
+            <div className="border-t border-white/[0.06] my-1" />
+
+            <button
+              type="button"
+              onClick={() => setPlaylistMenuOpen((v) => !v)}
+              className="w-full px-3.5 py-2 flex items-center justify-between text-left hover:bg-white/[0.07] text-[#f5f5f4]"
+            >
+              <span className="flex items-center gap-2.5">
+                <Plus className="w-4 h-4 text-[#94918b]" />
+                Add to playlist
+              </span>
+              <span className="text-[#66635e]">{playlistMenuOpen ? "▾" : "▸"}</span>
+            </button>
+
+            {playlistMenuOpen && (
+              <div className="max-h-36 overflow-y-auto bg-black/25 py-1">
+                {actions.localPlaylists.length === 0 ? (
+                  <div className="px-4 py-1.5 text-[#66635e]">No playlists</div>
+                ) : (
+                  actions.localPlaylists.map((pl) => (
+                    <button
+                      key={pl.id}
+                      type="button"
+                      onClick={() => {
+                        actions.onAddToPlaylist(pl.id, track);
+                        closeMenu();
+                      }}
+                      className="w-full px-5 py-1.5 text-left truncate hover:bg-white/[0.07] text-[#f5f5f4]"
+                    >
+                      {pl.name}
+                    </button>
+                  ))
+                )}
+              </div>
+            )}
+
+            {(primaryArtistBrowseId || albumBrowseId) && (
+              <>
+                <div className="border-t border-white/[0.06] my-1" />
+                {primaryArtistBrowseId && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      actions.onOpenArtist(primaryArtistBrowseId);
+                      closeMenu();
+                    }}
+                    className="w-full px-3.5 py-2 flex items-center gap-2.5 text-left hover:bg-white/[0.07] text-[#f5f5f4]"
+                  >
+                    <User className="w-4 h-4 text-[#94918b]" />
+                    Go to artist
+                  </button>
+                )}
+                {albumBrowseId && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      actions.onOpenAlbum(albumBrowseId);
+                      closeMenu();
+                    }}
+                    className="w-full px-3.5 py-2 flex items-center gap-2.5 text-left hover:bg-white/[0.07] text-[#f5f5f4]"
+                  >
+                    <Disc3 className="w-4 h-4 text-[#94918b]" />
+                    Go to album
+                  </button>
+                )}
+              </>
+            )}
+          </div>,
+          document.body
+        )}
+    </div>
+  );
+});
+
+/** Authentic YouTube Music Desktop 4-row dense multi-column horizontal Quick Picks grid */
+function QuickPicksShelf({
+  section,
+  songs,
+  animDelay,
+  actions,
+  onTogglePlay,
+}: {
+  section: ShelfSection;
+  songs: Track[];
+  animDelay: string;
+  actions: TrackActionProps;
+  onTogglePlay?: () => void;
+}) {
+  const visibleSongs = useMemo(() => songs.slice(0, 24), [songs]);
+  const { scrollRef, canLeft, canRight, scrollByPage } = useHorizontalScroll(visibleSongs.length);
+
+  const rowsClass =
+    visibleSongs.length >= 4
+      ? "grid-rows-4"
+      : visibleSongs.length === 3
+        ? "grid-rows-3"
+        : visibleSongs.length === 2
+          ? "grid-rows-2"
+          : "grid-rows-1";
+
+  return (
+    <section className="shelf-section reveal-up space-y-3" style={{ animationDelay: animDelay }}>
+      <div className="flex items-end justify-between gap-4">
+        <div className="min-w-0">
+          {section.subtitle && (
+            <div className="text-[11.5px] font-medium text-[#8a8781] mb-0.5 truncate">
+              {section.subtitle}
+            </div>
+          )}
+          <h2 className="font-display text-[22px] font-semibold tracking-[-0.025em] leading-tight text-[#f5f5f4]">
+            {section.title}
+          </h2>
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => actions.onPlayTrack(songs[0], songs)}
+            className="pressable px-3.5 py-1.5 rounded-full text-[12px] font-medium text-[#d6d3ce] bg-white/[0.06] hover:bg-white/[0.11] hover:text-[#f5f5f4] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/60"
+          >
+            Play all
+          </button>
+          <ScrollControls
+            canLeft={canLeft}
+            canRight={canRight}
+            onLeft={() => scrollByPage(-1)}
+            onRight={() => scrollByPage(1)}
+          />
+        </div>
+      </div>
+
+      <div
+        ref={scrollRef}
+        className={`grid ${rowsClass} grid-flow-col auto-cols-[minmax(300px,348px)] sm:auto-cols-[348px] xl:auto-cols-[372px] gap-x-5 gap-y-1 overflow-x-auto pb-1.5 no-scrollbar scroll-smooth`}
+      >
+        {visibleSongs.map((track, idx) => (
+          <QuickPickRow
+            key={`${track.videoId}-${idx}`}
+            track={track}
+            contextTracks={songs}
+            actions={actions}
+            onTogglePlay={onTogglePlay}
+          />
+        ))}
       </div>
     </section>
   );
@@ -450,132 +809,58 @@ function SpotlightHero({
 function ShelfView({
   section,
   sectionIndex = 0,
-  isHeroShelf = false,
   actions,
+  onTogglePlay,
 }: {
   section: ShelfSection;
   sectionIndex?: number;
-  isHeroShelf?: boolean;
   actions: TrackActionProps;
+  onTogglePlay?: () => void;
 }) {
-  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const songsOnly = useMemo(
+    () =>
+      section.items
+        .filter((i): i is { kind: "song"; track: Track } => i.kind === "song")
+        .map((i) => i.track),
+    [section.items]
+  );
 
-  const songsOnly = section.items
-    .filter((i): i is { kind: "song"; track: Track } => i.kind === "song")
-    .map((i) => i.track);
+  const { scrollRef, canLeft, canRight, scrollByPage } = useHorizontalScroll(section.items.length);
+  const animDelay = `${Math.min(sectionIndex + 1, 6) * 45}ms`;
 
-  const scrollBy = (delta: number) => {
-    scrollRef.current?.scrollBy({ left: delta, behavior: "smooth" });
-  };
-
-  const animDelay = `${Math.min(sectionIndex + 1, 6) * 55}ms`;
-
-  // Hero full-bleed poster strip
-  if (isHeroShelf) {
+  // Authentic YouTube Music Desktop 4-row dense multi-column Quick Picks grid
+  if (section.layout === "quick_picks" && songsOnly.length > 0) {
     return (
-      <section className="shelf-section reveal-up space-y-4" style={{ animationDelay: animDelay }}>
-        <div className="flex items-center justify-between">
-          <h2 className="font-display text-[22px] font-semibold tracking-[-0.02em] text-[#f5f5f4]">
-            {section.title}
-          </h2>
-          <div className="flex items-center gap-1">
-            <button
-              type="button"
-              onClick={() => scrollBy(-520)}
-              className="pressable w-8 h-8 rounded-full flex items-center justify-center text-[#9b9994] hover:text-[#f5f5f4] hover:bg-white/[0.06]"
-              title="Scroll left"
-            >
-              <ChevronLeft className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              onClick={() => scrollBy(520)}
-              className="pressable w-8 h-8 rounded-full flex items-center justify-center text-[#9b9994] hover:text-[#f5f5f4] hover:bg-white/[0.06]"
-              title="Scroll right"
-            >
-              <ChevronRight className="w-4 h-4" />
-            </button>
-          </div>
-        </div>
-
-        <div
-          ref={scrollRef}
-          className="flex gap-4 overflow-x-auto pt-1 pb-3 no-scrollbar scroll-smooth"
-        >
-          {section.items.slice(0, 12).map((item, idx) => (
-            <MediaCard
-              key={`${item.kind}-${idx}`}
-              item={item}
-              variant="hero"
-              onPlayTrack={(t) =>
-                actions.onPlayTrack(t, songsOnly.length > 0 ? songsOnly : undefined)
-              }
-              onOpenAlbum={actions.onOpenAlbum}
-              onOpenArtist={actions.onOpenArtist}
-              onOpenPlaylist={actions.onOpenPlaylist}
-            />
-          ))}
-        </div>
-      </section>
+      <QuickPicksShelf
+        section={section}
+        songs={songsOnly}
+        animDelay={animDelay}
+        actions={actions}
+        onTogglePlay={onTogglePlay}
+      />
     );
   }
 
-  // Quick picks multi-column clean list
-  if (section.layout === "quick_picks" && songsOnly.length >= 4) {
-    return (
-      <section className="shelf-section reveal-up space-y-3" style={{ animationDelay: animDelay }}>
-        <div className="flex items-center justify-between gap-4">
-          <h2 className="font-display text-[22px] font-semibold tracking-[-0.02em] text-[#f5f5f4]">
-            {section.title}
-          </h2>
-          <button
-            type="button"
-            onClick={() => actions.onPlayTrack(songsOnly[0], songsOnly)}
-            className="pressable velune-specular px-4 py-1.5 rounded-full text-xs font-medium bg-[var(--pill-bg)] border border-[var(--pill-border)] text-[var(--accent)] hover:brightness-110"
-          >
-            Play all
-          </button>
-        </div>
-
-        <div className="grid grid-cols-1 lg:grid-cols-2 2xl:grid-cols-3 gap-x-5 gap-y-0.5">
-          {songsOnly.slice(0, 12).map((track) => (
-            <TrackRow
-              key={track.videoId}
-              track={track}
-              isCurrent={actions.currentVideoId === track.videoId}
-              isPlaying={actions.isPlaying}
-              isLiked={actions.likedIds.has(track.videoId)}
-              isCached={actions.cachedIds.has(track.videoId)}
-              isPinned={actions.pinnedIds.has(track.videoId)}
-              isDownloading={actions.downloadingIds.has(track.videoId)}
-              localPlaylists={actions.localPlaylists}
-              onPlay={(t) => actions.onPlayTrack(t, songsOnly)}
-              onToggleLike={actions.onToggleLike}
-              onDownload={actions.onDownload}
-              onPlayNext={actions.onPlayNext}
-              onAddToQueue={actions.onAddToQueue}
-              onAddToPlaylist={actions.onAddToPlaylist}
-              onOpenArtist={actions.onOpenArtist}
-              onOpenAlbum={actions.onOpenAlbum}
-            />
-          ))}
-        </div>
-      </section>
-    );
-  }
-
+  // Vertical list layout (Search results, Explore tracks)
   if (section.layout === "list") {
     return (
       <section className="shelf-section reveal-up space-y-2.5" style={{ animationDelay: animDelay }}>
-        <div className="flex items-center justify-between gap-4">
-          <h2 className="font-display text-[20px] font-semibold tracking-[-0.02em] text-[#f5f5f4]">
-            {section.title}
-          </h2>
+        <div className="flex items-end justify-between gap-4">
+          <div className="min-w-0">
+            {section.subtitle && (
+              <div className="text-[11.5px] font-medium text-[#8a8781] mb-0.5 truncate">
+                {section.subtitle}
+              </div>
+            )}
+            <h2 className="font-display text-[20px] font-semibold tracking-[-0.02em] leading-tight text-[#f5f5f4]">
+              {section.title}
+            </h2>
+          </div>
           {songsOnly.length > 1 && (
             <button
               type="button"
               onClick={() => actions.onPlayTrack(songsOnly[0], songsOnly)}
-              className="pressable velune-specular px-3.5 py-1 rounded-full text-xs font-medium bg-[var(--pill-bg)] border border-[var(--pill-border)] text-[var(--accent)]"
+              className="pressable px-3.5 py-1.5 rounded-full text-[12px] font-medium text-[#d6d3ce] bg-white/[0.06] hover:bg-white/[0.11] hover:text-[#f5f5f4] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/60"
             >
               Play all
             </button>
@@ -619,36 +904,32 @@ function ShelfView({
     );
   }
 
-  // Borderless Horizontal Carousel
+  // Borderless Horizontal MediaCard Carousel
   return (
     <section className="shelf-section reveal-up space-y-3.5" style={{ animationDelay: animDelay }}>
-      <div className="flex items-center justify-between gap-4">
-        <h2 className="font-display text-[22px] font-semibold tracking-[-0.02em] text-[#f5f5f4]">
-          {section.title}
-        </h2>
-        <div className="flex items-center gap-1">
-          <button
-            type="button"
-            onClick={() => scrollBy(-520)}
-            className="pressable w-8 h-8 rounded-full flex items-center justify-center text-[#9b9994] hover:text-[#f5f5f4] hover:bg-white/[0.06]"
-            title="Scroll left"
-          >
-            <ChevronLeft className="w-4 h-4" />
-          </button>
-          <button
-            type="button"
-            onClick={() => scrollBy(520)}
-            className="pressable w-8 h-8 rounded-full flex items-center justify-center text-[#9b9994] hover:text-[#f5f5f4] hover:bg-white/[0.06]"
-            title="Scroll right"
-          >
-            <ChevronRight className="w-4 h-4" />
-          </button>
+      <div className="flex items-end justify-between gap-4">
+        <div className="min-w-0">
+          {section.subtitle && (
+            <div className="text-[11.5px] font-medium text-[#8a8781] mb-0.5 truncate">
+              {section.subtitle}
+            </div>
+          )}
+          <h2 className="font-display text-[22px] font-semibold tracking-[-0.025em] leading-tight text-[#f5f5f4]">
+            {section.title}
+          </h2>
         </div>
+
+        <ScrollControls
+          canLeft={canLeft}
+          canRight={canRight}
+          onLeft={() => scrollByPage(-1)}
+          onRight={() => scrollByPage(1)}
+        />
       </div>
 
       <div
         ref={scrollRef}
-        className="flex gap-4 overflow-x-auto pt-1 pb-2 no-scrollbar scroll-smooth"
+        className="flex gap-5 overflow-x-auto pt-1 pb-2 no-scrollbar scroll-smooth"
       >
         {section.items.map((item, idx) => (
           <MediaCard
@@ -690,19 +971,30 @@ function BrowseRowItem({
     <button
       type="button"
       onClick={open}
-      className="pressable w-full flex items-center gap-3.5 px-2.5 py-2 rounded-xl hover:bg-white/[0.045] text-left"
+      className="pressable w-full flex items-center gap-3.5 px-2.5 py-2 rounded-lg hover:bg-white/[0.05] text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/60"
     >
-      <img
-        src={item.thumbnail}
-        alt={title}
-        loading="lazy"
-        className={`w-12 h-12 object-cover bg-[#1a1a19] ring-1 ring-white/[0.07] shrink-0 ${
+      <div
+        className={`w-12 h-12 overflow-hidden bg-[#191918] shrink-0 flex items-center justify-center text-[#52504c] ${
           item.kind === "artist" ? "rounded-full" : "rounded-lg"
         }`}
-      />
+      >
+        {item.thumbnail ? (
+          <img
+            src={item.thumbnail}
+            alt={title}
+            loading="lazy"
+            decoding="async"
+            className="w-full h-full object-cover"
+          />
+        ) : item.kind === "artist" ? (
+          <User className="w-5 h-5" strokeWidth={1.6} />
+        ) : (
+          <Disc3 className="w-5 h-5" strokeWidth={1.6} />
+        )}
+      </div>
       <div className="min-w-0 flex-1">
         <div className="text-[14px] font-medium text-[#f5f5f4] truncate">{title}</div>
-        <div className="text-[12.5px] text-[#9b9994] truncate mt-0.5">
+        <div className="font-num text-[12px] text-[#94918b] truncate mt-0.5">
           <span className="capitalize">{item.kind}</span>
           {sub ? ` · ${sub}` : ""}
         </div>
@@ -736,12 +1028,20 @@ export function FeedView({
   onRetry: () => void;
   actions: TrackActionProps;
 }) {
+  const hasFeedListenAgain = useMemo(
+    () =>
+      Boolean(
+        data?.sections.some((sec) => sec.title.trim().toLowerCase() === "listen again")
+      ),
+    [data]
+  );
+
   return (
-    <div className="px-7 pt-2 pb-28 space-y-8 max-w-[1520px] mx-auto">
-      {/* Velune Home Mood Chips strip */}
+    <div className="px-7 pt-3 pb-14 space-y-9 max-w-[1520px] mx-auto">
+      {/* Music-first top strip: clean mood chips on Home, clean display title on Explore */}
       {mode === "home" && onSelectMood ? (
         <div className="flex items-center justify-between gap-4">
-          <div className="flex items-center gap-2 overflow-x-auto no-scrollbar py-1">
+          <div className="flex items-center gap-2 overflow-x-auto no-scrollbar py-0.5">
             {MOOD_CHIPS.map((mood) => {
               const selected = activeMood === mood;
               return (
@@ -749,10 +1049,11 @@ export function FeedView({
                   key={mood}
                   type="button"
                   onClick={() => onSelectMood(selected ? null : mood)}
-                  className={`pressable px-4 py-1.5 rounded-full text-[13px] font-medium shrink-0 border ${
+                  aria-pressed={selected}
+                  className={`pressable px-3.5 py-1.5 rounded-lg text-[13px] shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/60 ${
                     selected
-                      ? "velune-specular bg-[var(--pill-bg)] border-[var(--pill-border)] text-[var(--accent)]"
-                      : "bg-white/[0.04] border-white/[0.06] text-[#d6d3ce] hover:bg-white/[0.08] hover:border-white/[0.11]"
+                      ? "bg-[#f5f5f4] text-[#0b0b0a] font-semibold"
+                      : "bg-white/[0.055] text-[#c8c5bf] font-medium hover:bg-white/[0.1] hover:text-[#f5f5f4]"
                   }`}
                 >
                   {mood}
@@ -764,46 +1065,52 @@ export function FeedView({
             type="button"
             onClick={onRetry}
             disabled={loading}
-            className="pressable p-2 rounded-full text-[#9b9994] hover:text-[#f5f5f4] hover:bg-white/[0.07] shrink-0"
-            title="Refresh"
+            className="pressable w-8 h-8 rounded-full flex items-center justify-center text-[#8a8781] hover:text-[#f5f5f4] hover:bg-white/[0.07] disabled:opacity-40 shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/60"
+            title="Refresh feed"
+            aria-label="Refresh feed"
           >
             <RefreshCw className={`w-4 h-4 ${loading ? "animate-spin" : ""}`} />
           </button>
         </div>
       ) : (
-        <div className="flex items-center justify-between pt-2">
-          <h1 className="font-display text-3xl font-bold tracking-[-0.025em] text-[#f5f5f4]">
+        <div className="flex items-center justify-between pt-1">
+          <h1 className="font-display text-[28px] font-bold tracking-[-0.03em] leading-tight text-[#f5f5f4]">
             Explore
           </h1>
           <button
             type="button"
             onClick={onRetry}
             disabled={loading}
-            className="pressable p-2 rounded-full text-[#9b9994] hover:text-[#f5f5f4] hover:bg-white/[0.07]"
-            title="Refresh"
+            className="pressable w-8 h-8 rounded-full flex items-center justify-center text-[#8a8781] hover:text-[#f5f5f4] hover:bg-white/[0.07] disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/60"
+            title="Refresh explore"
+            aria-label="Refresh explore"
           >
             <RefreshCw className={`w-4 h-4 ${loading ? "animate-spin" : ""}`} />
           </button>
         </div>
       )}
 
-      {/* Editorial Asymmetric Spotlight Centerpiece on Home */}
+      {/* Optional compact "Listen again" row when recent history or library tracks exist */}
       {mode === "home" && !activeMood && spotlight && (
-        <SpotlightHero spotlight={spotlight} homeData={data} actions={actions} />
+        <ListenAgainRow
+          spotlight={spotlight}
+          hasFeedListenAgain={hasFeedListenAgain}
+          actions={actions}
+        />
       )}
 
-      {loading && !data && <FeedSkeleton />}
+      {loading && !data && <FeedSkeleton compact={mode !== "home"} />}
 
       {error && !data && (
-        <div className="p-6 rounded-2xl bg-[#141413] border border-white/[0.07] space-y-3 max-w-md">
+        <div className="p-5 rounded-xl bg-[#151514] space-y-3 max-w-md">
           <div className="text-sm font-medium text-[#f5f5f4]">
             Couldn't load YouTube Music
           </div>
-          <p className="text-xs text-[#9b9994]">{error}</p>
+          <p className="text-xs text-[#94918b] leading-relaxed">{error}</p>
           <button
             type="button"
             onClick={onRetry}
-            className="pressable px-4 py-2 rounded-full bg-[#f5f5f4] text-[#0b0b0b] text-xs font-semibold"
+            className="pressable px-4 py-2 rounded-full bg-[#f5f5f4] text-[#0b0b0a] text-xs font-semibold hover:brightness-95"
           >
             Retry
           </button>
@@ -816,18 +1123,18 @@ export function FeedView({
             key={`${section.title}-${idx}`}
             section={section}
             sectionIndex={idx}
-            isHeroShelf={mode === "home" && !activeMood && idx === 0 && section.items.length >= 3}
             actions={actions}
+            onTogglePlay={spotlight?.onTogglePlay}
           />
         ))}
 
       {data?.continuation && onLoadMore && !activeMood && (
-        <div className="pt-2 flex justify-center">
+        <div className="pt-1 flex justify-center">
           <button
             type="button"
             onClick={onLoadMore}
             disabled={loadingMore}
-            className="pressable inline-flex items-center gap-2 px-6 py-2.5 rounded-full bg-white/[0.05] hover:bg-white/[0.09] border border-white/[0.08] text-xs font-medium text-[#d6d3ce] disabled:opacity-50"
+            className="pressable inline-flex items-center gap-2 px-5 py-2 rounded-full bg-white/[0.06] hover:bg-white/[0.11] text-xs font-medium text-[#d6d3ce] hover:text-[#f5f5f4] disabled:opacity-45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/60"
           >
             {loadingMore && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
             {loadingMore ? "Loading more…" : "Load more"}
@@ -881,13 +1188,17 @@ export function SearchView({
 
   if (!query.trim()) {
     return (
-      <div className="px-7 py-16 max-w-2xl mx-auto space-y-6">
-        <div className="space-y-2">
-          <h1 className="font-display text-3xl font-bold tracking-[-0.025em] text-[#f5f5f4]">
+      <div className="px-7 py-14 max-w-2xl mx-auto space-y-6">
+        <div className="space-y-1.5">
+          <h1 className="font-display text-[28px] font-bold tracking-[-0.03em] text-[#f5f5f4]">
             Search
           </h1>
-          <p className="text-sm text-[#9b9994]">
-            Find any song, album, artist, or playlist on YouTube Music. Press Ctrl+K anytime.
+          <p className="text-[13.5px] text-[#94918b] leading-relaxed">
+            Find any song, album, artist, or playlist on YouTube Music. Press{" "}
+            <kbd className="px-1.5 py-0.5 rounded bg-white/[0.07] text-[11.5px] font-mono-num text-[#d6d3ce]">
+              Ctrl+K
+            </kbd>{" "}
+            anytime.
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -896,9 +1207,9 @@ export function SearchView({
               key={term}
               type="button"
               onClick={() => onQuickQuery(term)}
-              className="pressable inline-flex items-center gap-2 px-4 py-2 rounded-full text-[13px] bg-white/[0.045] hover:bg-white/[0.09] border border-white/[0.07] text-[#d6d3ce]"
+              className="pressable inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-[13px] font-medium bg-white/[0.055] hover:bg-white/[0.1] text-[#d6d3ce] hover:text-[#f5f5f4] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/60"
             >
-              <SearchIcon className="w-3.5 h-3.5 text-[#66635e]" />
+              <SearchIcon className="w-3.5 h-3.5 text-[#78756f]" />
               {term}
             </button>
           ))}
@@ -908,39 +1219,43 @@ export function SearchView({
   }
 
   return (
-    <div className="px-7 pt-2 pb-28 space-y-6 max-w-[1440px] mx-auto">
+    <div className="px-7 pt-3 pb-14 space-y-7 max-w-[1440px] mx-auto">
       <div className="flex flex-wrap items-center justify-between gap-4">
-        <h1 className="font-display text-2xl font-bold tracking-[-0.02em] text-[#f5f5f4]">
+        <h1 className="font-display text-[24px] font-bold tracking-[-0.025em] text-[#f5f5f4] truncate">
           {query}
         </h1>
         <div className="flex flex-wrap items-center gap-1.5">
-          {SEARCH_FILTERS.map((f) => (
-            <button
-              key={f.id}
-              type="button"
-              onClick={() => onChangeFilter(f.id)}
-              className={`pressable px-3.5 py-1.5 rounded-full text-xs font-medium border ${
-                filter === f.id
-                  ? "velune-specular bg-[var(--pill-bg)] border-[var(--pill-border)] text-[var(--accent)]"
-                  : "bg-white/[0.04] border-white/[0.06] text-[#9b9994] hover:text-[#f5f5f4]"
-              }`}
-            >
-              {f.label}
-            </button>
-          ))}
+          {SEARCH_FILTERS.map((f) => {
+            const selected = filter === f.id;
+            return (
+              <button
+                key={f.id}
+                type="button"
+                onClick={() => onChangeFilter(f.id)}
+                aria-pressed={selected}
+                className={`pressable px-3.5 py-1.5 rounded-lg text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/60 ${
+                  selected
+                    ? "bg-[#f5f5f4] text-[#0b0b0a] font-semibold"
+                    : "bg-white/[0.055] text-[#a09d97] font-medium hover:bg-white/[0.1] hover:text-[#f5f5f4]"
+                }`}
+              >
+                {f.label}
+              </button>
+            );
+          })}
         </div>
       </div>
 
-      {loading && <FeedSkeleton />}
+      {loading && <FeedSkeleton compact={true} />}
 
       {error && !loading && (
-        <div className="p-5 rounded-2xl bg-[#151514] border border-white/[0.07] text-sm text-[#e98c8c]">
+        <div className="p-5 rounded-xl bg-[#151514] text-sm text-[#e98c8c]">
           Search failed: {error}
         </div>
       )}
 
       {!loading && data && data.sections.length === 0 && (
-        <div className="py-12 text-sm text-[#9b9994]">
+        <div className="py-12 text-sm text-[#94918b]">
           No results found for “{query}”.
         </div>
       )}
@@ -957,12 +1272,12 @@ export function SearchView({
         ))}
 
       {!loading && data?.continuation && onLoadMore && (
-        <div className="pt-2 flex justify-center">
+        <div className="pt-1 flex justify-center">
           <button
             type="button"
             onClick={onLoadMore}
             disabled={loadingMore}
-            className="pressable inline-flex items-center gap-2 px-6 py-2.5 rounded-full bg-white/[0.05] hover:bg-white/[0.09] border border-white/[0.08] text-xs font-medium text-[#d6d3ce] disabled:opacity-50"
+            className="pressable inline-flex items-center gap-2 px-5 py-2 rounded-full bg-white/[0.06] hover:bg-white/[0.11] text-xs font-medium text-[#d6d3ce] hover:text-[#f5f5f4] disabled:opacity-45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/60"
           >
             {loadingMore && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
             {loadingMore ? "Loading more…" : "Load more results"}
@@ -973,20 +1288,48 @@ export function SearchView({
   );
 }
 
-function FeedSkeleton() {
+function FeedSkeleton({ compact = false }: { compact?: boolean }) {
   return (
     <div className="space-y-9 animate-pulse">
-      <div className="h-[224px] rounded-[28px] bg-white/[0.04]" />
-      <div className="flex gap-4 overflow-hidden">
-        {Array.from({ length: 5 }).map((_, i) => (
-          <div key={i} className="w-[232px] h-[278px] rounded-[28px] bg-white/[0.045] shrink-0" />
-        ))}
+      {!compact && (
+        <div className="space-y-3">
+          <div className="h-5 w-32 rounded-md bg-white/[0.06]" />
+          <div className="grid grid-rows-4 grid-flow-col auto-cols-[348px] gap-x-5 gap-y-2 overflow-hidden">
+            {Array.from({ length: 12 }).map((_, i) => (
+              <div key={i} className="flex items-center gap-3 px-2 py-1.5">
+                <div className="w-12 h-12 rounded-lg bg-white/[0.05] shrink-0" />
+                <div className="space-y-1.5 flex-1">
+                  <div className="h-3.5 w-40 rounded bg-white/[0.06]" />
+                  <div className="h-3 w-28 rounded bg-white/[0.04]" />
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      <div className="space-y-3.5">
+        <div className="h-5 w-40 rounded-md bg-white/[0.06]" />
+        <div className="flex gap-5 overflow-hidden">
+          {Array.from({ length: 6 }).map((_, i) => (
+            <div key={i} className="w-[172px] shrink-0 space-y-2.5">
+              <div className="w-full aspect-square rounded-xl bg-white/[0.05]" />
+              <div className="space-y-1.5">
+                <div className="h-3.5 w-32 rounded bg-white/[0.05]" />
+                <div className="h-3 w-20 rounded bg-white/[0.035]" />
+              </div>
+            </div>
+          ))}
+        </div>
       </div>
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-        {Array.from({ length: 6 }).map((_, i) => (
-          <div key={i} className="h-14 rounded-xl bg-white/[0.04]" />
-        ))}
-      </div>
+
+      {compact && (
+        <div className="space-y-2">
+          {Array.from({ length: 6 }).map((_, i) => (
+            <div key={i} className="h-14 rounded-lg bg-white/[0.04]" />
+          ))}
+        </div>
+      )}
     </div>
   );
 }
