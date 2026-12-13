@@ -1052,22 +1052,8 @@ fn toggle_mini_player_window(app: &AppHandle) -> Result<bool, String> {
 
     let width = 368.0;
     let height = 132.0;
-    let mut builder = WebviewWindowBuilder::new(
-        app,
-        MINI_PLAYER_WINDOW_LABEL,
-        WebviewUrl::App("index.html".into()),
-    )
-    .title("Velune Mini")
-    .inner_size(width, height)
-    .resizable(false)
-    .decorations(false)
-    .always_on_top(true)
-    .skip_taskbar(true)
-    .background_color(tauri::window::Color(13, 13, 12, 255))
-    .initialization_script("window.__VELUNE_MINI__ = true;")
-    .theme(Some(tauri::Theme::Dark));
 
-    if let Ok(Some(monitor)) = app.primary_monitor() {
+    let target_pos = if let Ok(Some(monitor)) = app.primary_monitor() {
         let scale = monitor.scale_factor();
         let size = monitor.size();
         let pos = monitor.position();
@@ -1077,12 +1063,63 @@ fn toggle_mini_player_window(app: &AppHandle) -> Result<bool, String> {
         let logical_y = pos.y as f64 / scale;
         let x = (logical_x + logical_w - width - 24.0).max(logical_x + 16.0);
         let y = (logical_y + logical_h - height - 72.0).max(logical_y + 16.0);
-        builder = builder.position(x, y);
-    }
+        Some((x, y))
+    } else {
+        None
+    };
 
-    let win = builder
-        .build()
-        .map_err(|e| format!("Failed to open Mini Player window: {e}"))?;
+    // WebView2 requires matching `additional_browser_args` when sharing the default
+    // userDataFolder with the main window; otherwise CreateCoreWebView2Environment
+    // fails with HRESULT(0x8007139F) (ERROR_INVALID_STATE).
+    let main_browser_args: Option<String> = app
+        .config()
+        .app
+        .windows
+        .first()
+        .and_then(|w| w.additional_browser_args.clone());
+
+    let build_mini = |isolated_dir: Option<PathBuf>| -> tauri::Result<tauri::WebviewWindow> {
+        let mut builder = WebviewWindowBuilder::new(
+            app,
+            MINI_PLAYER_WINDOW_LABEL,
+            WebviewUrl::App("index.html".into()),
+        )
+        .title("Velune Mini")
+        .inner_size(width, height)
+        .resizable(false)
+        .decorations(false)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .background_color(tauri::window::Color(13, 13, 12, 255))
+        .initialization_script("window.__VELUNE_MINI__ = true;")
+        .theme(Some(tauri::Theme::Dark));
+
+        if let Some(ref args) = main_browser_args {
+            builder = builder.additional_browser_args(args);
+        }
+        if let Some(dir) = isolated_dir {
+            let _ = std::fs::create_dir_all(&dir);
+            builder = builder.data_directory(dir);
+        }
+        if let Some((x, y)) = target_pos {
+            builder = builder.position(x, y);
+        }
+        builder.build()
+    };
+
+    let win = match build_mini(None) {
+        Ok(w) => w,
+        Err(first_err) => {
+            warn!("Mini Player shared WebView2 env failed ({first_err}); retrying with isolated profile dir");
+            let isolated_dir = app
+                .try_state::<AppState>()
+                .map(|s| s.data_dir.join("mini_player_webview"))
+                .unwrap_or_else(|| resolve_data_dir().join("mini_player_webview"));
+            build_mini(Some(isolated_dir))
+                .map_err(|e| format!("Failed to open Mini Player window: {e}"))?
+        }
+    };
+
     let app_for_close = app.clone();
     win.on_window_event(move |ev| {
         if let WindowEvent::Destroyed = ev {
