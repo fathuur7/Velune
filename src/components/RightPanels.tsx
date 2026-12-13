@@ -699,21 +699,6 @@ export function AudioStudioPanel({
           <div className="flex items-center justify-between gap-3">
             <div>
               <div className="text-[13px] font-medium text-[#f5f5f4]">
-                2D Pixel desktop companion
-              </div>
-              <div className="text-[11.5px] text-[#63615c]">
-                Beat-reactive pixel mascot &amp; tape deck in sidebar
-              </div>
-            </div>
-            <ToggleSwitch
-              checked={settings.showPixelCompanion}
-              onChange={(v) => onUpdateSettings({ showPixelCompanion: v })}
-            />
-          </div>
-
-          <div className="flex items-center justify-between gap-3">
-            <div>
-              <div className="text-[13px] font-medium text-[#f5f5f4]">
                 Keep playing in tray when closed
               </div>
               <div className="text-[11.5px] text-[#63615c]">

@@ -323,8 +323,6 @@ pub struct AppSettings {
     pub check_updates: bool,
     #[serde(default)]
     pub audio_output_device_id: String,
-    #[serde(default = "default_true")]
-    pub show_pixel_companion: bool,
     #[serde(default = "default_video_quality")]
     pub video_quality: u32,
 }
@@ -353,7 +351,6 @@ impl Default for AppSettings {
             global_hotkeys_enabled: true,
             check_updates: true,
             audio_output_device_id: String::new(),
-            show_pixel_companion: true,
             video_quality: 1080,
         }
     }

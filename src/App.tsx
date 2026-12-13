@@ -1442,10 +1442,6 @@ export default function App() {
         playlists={localPlaylists}
         likedCount={likedIds.size}
         cachedCount={cachedIds.size}
-        engine={engineRef.current}
-        isPlaying={isPlaying}
-        trackTitle={currentTrack?.title ?? null}
-        showPixelCompanion={settings.showPixelCompanion}
         onNavigate={navigate}
         onCreatePlaylist={async (name) => {
           const created = await api.createPlaylist(name);

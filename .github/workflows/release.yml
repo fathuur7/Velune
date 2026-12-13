@@ -34,8 +34,15 @@ jobs:
 
           Unofficial community desktop YouTube Music client built with Rust + Tauri v2 + React (GPL-3.0).
 
+          ### Highlights
+          - **480p / 720p / 1080p Official Music Video Mode** with automatic Art Track → Official MV matching, SponsorBlock intro/skit timeline alignment, manual `Sync` offset nudge, proportional drift lock, and Theater mode
+          - **30Hz High-Precision Word-Synced Lyrics + Offline Romanization** (`BetterLyrics`, `LRCLIB`, `YouTube Music`) with offline Korean Hangul & Japanese Kana romanization (`Rom` toggle)
+          - **Floating Mini Player** (always-on-top compact widget with live synced lyrics, `Ctrl+Alt+M`)
+          - **Audio Studio**: 10-band graphic EQ, crossfade, playback speed with pitch preservation, loudness normalization, **Sleep Timer** (with smooth 8s fade-out), and **OS Audio Output Device Picker**
+          - **Desktop Integrations**: Local YouTube Music Account & Sync (Windows DPAPI, no server), **Discord Rich Presence** (local IPC), **SponsorBlock** (`music_offtopic`), **Global Media Hotkeys** (`Ctrl+Alt+Space/Left/Right/L/M`), Drag-and-Drop Queue & Local Playlists, and Update Checker
+
           ### Downloads
-          - **Windows (x64)**: NSIS `.exe` installer, `.msi` installer, or standalone `velune-desktop-windows-x64-portable.exe` (+ `.sha256.txt`)
+          - **Windows (x64)**: NSIS `.exe` installer, `.msi` installer, or standalone `velune-desktop-windows-x64-portable.zip` / `.exe` (+ `.sha256.txt`)
           - **macOS**: `.dmg` (Apple Silicon `aarch64` and Intel `x86_64`)
           - **Linux (x64)**: `.AppImage` (with bundled GStreamer codecs) or `.deb`
 

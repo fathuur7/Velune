@@ -7,7 +7,7 @@
 **A fast, ad-free, open-source YouTube Music desktop client built with Rust, Tauri v2, and React.**
 
 [![No Ads](https://img.shields.io/badge/Ads-No%20Ads%20%E2%80%A2%20Free-10b981?style=for-the-badge)](https://github.com/fathuur7/Velune/releases/latest)
-[![Release](https://img.shields.io/badge/Release-v0.1.2-3b82f6?style=for-the-badge)](https://github.com/fathuur7/Velune/releases/tag/v0.1.2)
+[![Release](https://img.shields.io/badge/Release-v0.2.0-3b82f6?style=for-the-badge)](https://github.com/fathuur7/Velune/releases/tag/v0.2.0)
 [![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux-6366f1?style=for-the-badge)](#download--installation)
 [![Stack](https://img.shields.io/badge/Built%20With-Rust%20%2B%20Tauri%20v2-f97316?style=for-the-badge)](#architecture)
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-22c55e?style=for-the-badge)](./LICENSE)
@@ -29,9 +29,9 @@
 | **No Ads & No Trackers** | Stream music and official music videos directly from YouTube Music with **zero audio/video ads**, zero telemetry, zero analytics, and optional sign-in (works anonymously out of the box). |
 | **YouTube Music Account Login & Sync** | Optional 100% client-side sign-in (no external server) via an isolated Tauri v2 WebView window or Paste Cookie fallback — encrypted locally with **Windows DPAPI** for Personalized Home, 2-way Liked Songs sync, and your YouTube Music Playlists & Saved Albums. |
 | **Background Playback & System Tray** | Closing the window keeps playback running quietly in the System Tray, with full OS media controls (`SMTC` on Windows / `MPRIS` on Linux) and single-instance focus restore. |
-| **Song & Official Music Video Mode** | Toggle between album artwork and synced 720p official Music Videos inside Now Playing — including automatic Art Track → Official MV matching, drift-corrected sync, Theater mode, and unthrottled 2 MB chunked streaming. |
+| **Song & Official Music Video Mode (up to 1080p)** | Toggle between album artwork and synced **480p / 720p / 1080p** official Music Videos inside Now Playing — including automatic Art Track → Official MV matching, automatic SponsorBlock intro/skit timeline alignment + manual Sync nudge, proportional drift lock, Theater mode, and smooth 6–8 MB chunked streaming. |
 | **Word-Synced Karaoke Lyrics & Offline Romanization** | Multi-provider synced lyrics powered by **BetterLyrics** (word-level TTML), **LRCLIB** (LRC / Enhanced LRC), and **YouTube Music**, complete with click-to-seek, timing offset controls, local SQLite caching, and built-in **offline Korean Hangul & Japanese Kana romanization** (`Rom` toggle). |
-| **Floating Mini Player & 2D Pixel Companion** | Always-on-top borderless **Floating Mini Player** (`368×132`) with live synced lyrics and controls, plus a beat-reactive **2D Pixel Art Desktop Companion** (*Lo-Fi Cat DJ* & *Retro Cassette Deck*) in the sidebar that dances to live audio energy and pauses at 0% CPU in the System Tray. |
+| **Floating Mini Player** | Always-on-top borderless **Floating Mini Player** (`368×132`) with live synced lyrics, playback controls, and click-to-seek progress bar (`Ctrl+Alt+M` or System Tray). |
 | **SponsorBlock (`music_offtopic`)** | Automatically skips silent cinematic intros, skits, and non-music outros in Official Music Videos using SponsorBlock segments cached locally in SQLite. |
 | **Discord Rich Presence & Global Hotkeys** | Pure-Rust local Discord IPC client (zero external servers) showing active track/artist/cover/timestamps, paired with system-wide **Global Media Hotkeys** (`Ctrl+Alt+Space / Left / Right / L / M`) and a rate-limit-free GitHub Releases update checker. |
 | **Offline Downloads & Auto Audio Cache** | Pin favorite tracks for offline playback and cache played songs automatically to local disk with configurable storage limits and LRU eviction. |
@@ -49,9 +49,9 @@
       <sub>Dynamic cover-art tonal backdrop, word-level BetterLyrics / LRCLIB / YouTube lyrics with timing offset, live spectrum visualizer, and Canvas2D wavy scrubber.</sub>
     </td>
     <td width="50%" valign="top">
-      <strong>Official Music Video Mode (720p + Theater)</strong><br /><br />
-      <img src="./docs/screenshots/video-mode.png" alt="Velune Desktop — Official Music Video 720p Mode with Synced Lyrics" width="100%" /><br />
-      <sub>Instant <strong>Song | Video</strong> switching with automatic Art Track → Official MV matching, drift-corrected 720p playback, Theater mode, and live lyrics side-by-side.</sub>
+      <strong>Official Music Video Mode (1080p + Auto MV Sync)</strong><br /><br />
+      <img src="./docs/screenshots/video-mode.png" alt="Velune Desktop — Official Music Video Mode with Synced Lyrics" width="100%" /><br />
+      <sub>Instant <strong>Song | Video</strong> switching up to <strong>1080p</strong> with automatic Art Track → Official MV matching, SponsorBlock intro/skit auto-sync + manual offset nudge, Theater mode, and 30Hz synced lyrics side-by-side.</sub>
     </td>
   </tr>
   <tr>
@@ -74,7 +74,7 @@ Download prebuilt binaries from **[GitHub Releases](https://github.com/fathuur7/
 
 | Platform | Available Builds | Notes |
 | --- | --- | --- |
-| **Windows 10 / 11 (x64)** | [`Velune.Desktop_0.1.2_x64_en-US.msi`](https://github.com/fathuur7/Velune/releases/download/v0.1.2/Velune.Desktop_0.1.2_x64_en-US.msi) (MSI Installer — recommended)<br>[`Velune.Desktop_0.1.2_x64-setup.exe`](https://github.com/fathuur7/Velune/releases/download/v0.1.2/Velune.Desktop_0.1.2_x64-setup.exe) (NSIS Installer)<br>[`velune-desktop-windows-x64-portable.zip`](https://github.com/fathuur7/Velune/releases/download/v0.1.2/velune-desktop-windows-x64-portable.zip) / [`.exe`](https://github.com/fathuur7/Velune/releases/download/v0.1.2/velune-desktop-windows-x64-portable.exe) (Portable) | Portable `.exe` needs **zero extra DLLs**, no Node.js, no Rust, and no `yt-dlp`. Only Microsoft Edge WebView2 Runtime is required (preinstalled on Windows 11 and modern Windows 10). |
+| **Windows 10 / 11 (x64)** | [`Velune.Desktop_0.2.0_x64_en-US.msi`](https://github.com/fathuur7/Velune/releases/download/v0.2.0/Velune.Desktop_0.2.0_x64_en-US.msi) (MSI Installer — recommended)<br>[`Velune.Desktop_0.2.0_x64-setup.exe`](https://github.com/fathuur7/Velune/releases/download/v0.2.0/Velune.Desktop_0.2.0_x64-setup.exe) (NSIS Installer)<br>[`velune-desktop-windows-x64-portable.zip`](https://github.com/fathuur7/Velune/releases/download/v0.2.0/velune-desktop-windows-x64-portable.zip) / [`.exe`](https://github.com/fathuur7/Velune/releases/download/v0.2.0/velune-desktop-windows-x64-portable.exe) (Portable) | Portable `.exe` needs **zero extra DLLs**, no Node.js, no Rust, and no `yt-dlp`. Only Microsoft Edge WebView2 Runtime is required (preinstalled on Windows 11 and modern Windows 10). |
 | **macOS 11+ (Apple Silicon & Intel)** | `.dmg` (`aarch64` & `x86_64`) via GitHub Actions Release workflow | Unsigned builds require right-click → **Open** on first launch. |
 | **Linux (x64)** | `.AppImage` & `.deb` via GitHub Actions Release workflow | `.AppImage` bundles the GStreamer media framework; `.deb` recommends `gstreamer1.0-libav`, `gstreamer1.0-plugins-good`, `gstreamer1.0-plugins-bad`, and `libayatana-appindicator3-1`. |
 
@@ -82,7 +82,7 @@ Download prebuilt binaries from **[GitHub Releases](https://github.com/fathuur7/
 
 Community open-source builds are currently **unsigned** (no paid Authenticode certificate). On first launch, Windows SmartScreen may show *"Windows protected your PC"*:
 
-1. Verify the downloaded portable executable against [`velune-desktop-windows-x64-portable.sha256.txt`](https://github.com/fathuur7/Velune/releases/download/v0.1.2/velune-desktop-windows-x64-portable.sha256.txt) (and GitHub Build Provenance attestations in the Release):
+1. Verify the downloaded portable executable against [`velune-desktop-windows-x64-portable.sha256.txt`](https://github.com/fathuur7/Velune/releases/download/v0.2.0/velune-desktop-windows-x64-portable.sha256.txt) (and GitHub Build Provenance attestations in the Release):
    ```powershell
    Get-FileHash .\velune-desktop-windows-x64-portable.exe -Algorithm SHA256
    ```
@@ -132,7 +132,7 @@ Full credit and appreciation go to the original authors and open-source projects
 - **Desktop Frontend (`src/`)**:
   - Offline-bundled `Outfit`, `DM Sans`, and `JetBrains Mono` fonts (`@fontsource/*`).
   - `audio/AudioEngine.ts` + `audio/usePlaybackTime.ts`: Decoupled dual-deck Web Audio engine with auto-suspend when paused, Sleep Timer fade-out multiplier, OS output device switching (`setSinkId`), and zero root re-renders per second during playback.
-  - `components/NowPlayingStage.tsx`, `components/MiniPlayer.tsx`, `components/PixelCompanion.tsx`: Fullscreen Now Playing stage with word-synced + romanized lyrics, drift-corrected **Song | Video** MV player, Theater mode, Canvas2D wavy scrubber, compact Floating Mini Player, and beat-reactive 2D pixel-art desktop companion.
+  - `components/NowPlayingStage.tsx` & `components/MiniPlayer.tsx`: Fullscreen Now Playing stage with 30Hz word-synced + romanized lyrics, auto-aligned 480p/720p/1080p **Song | Video** MV player, Theater mode, Canvas2D wavy scrubber, and compact always-on-top Floating Mini Player.
 
 ## Build From Source
 

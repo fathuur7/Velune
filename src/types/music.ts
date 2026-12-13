@@ -232,7 +232,6 @@ export interface AppSettings {
   globalHotkeysEnabled: boolean;
   checkUpdates: boolean;
   audioOutputDeviceId: string;
-  showPixelCompanion: boolean;
   videoQuality: 480 | 720 | 1080;
 }
 
@@ -354,6 +353,5 @@ export const DEFAULT_SETTINGS: AppSettings = {
   globalHotkeysEnabled: true,
   checkUpdates: true,
   audioOutputDeviceId: "",
-  showPixelCompanion: true,
   videoQuality: 1080,
 };
