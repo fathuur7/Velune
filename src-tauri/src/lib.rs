@@ -52,6 +52,10 @@ use tracing_subscriber::EnvFilter;
 
 const TRAY_ID: &str = "velune-tray";
 const MINI_PLAYER_WINDOW_LABEL: &str = "mini-player";
+const MINI_COMPACT_WIDTH: f64 = 368.0;
+const MINI_COMPACT_HEIGHT: f64 = 132.0;
+const MINI_VIDEO_WIDTH: f64 = 384.0;
+const MINI_VIDEO_HEIGHT: f64 = 310.0;
 const YTM_LOGIN_WINDOW_LABEL: &str = "ytm-login";
 const YTM_LOGIN_URL: &str = "https://accounts.google.com/ServiceLogin?service=youtube&uilel=3&passive=true&continue=https%3A%2F%2Fmusic.youtube.com%2F&hl=en";
 const YTM_COOKIE_ORIGIN: &str = "https://music.youtube.com/";
@@ -1116,8 +1120,8 @@ fn toggle_mini_player_window(app: &AppHandle) -> Result<bool, String> {
         return Ok(false);
     }
 
-    let width = 368.0;
-    let height = 132.0;
+    let width = MINI_COMPACT_WIDTH;
+    let height = MINI_COMPACT_HEIGHT;
 
     let target_pos = if let Ok(Some(monitor)) = app.primary_monitor() {
         let scale = monitor.scale_factor();
@@ -1207,6 +1211,64 @@ async fn toggle_mini_player(app: AppHandle) -> Result<bool, String> {
 #[tauri::command]
 fn is_mini_player_open(app: AppHandle) -> bool {
     app.get_webview_window(MINI_PLAYER_WINDOW_LABEL).is_some()
+}
+
+#[tauri::command]
+fn set_mini_player_mode(app: AppHandle, video_mode: bool) -> Result<(), String> {
+    let Some(win) = app.get_webview_window(MINI_PLAYER_WINDOW_LABEL) else {
+        return Ok(());
+    };
+    let (target_w, target_h) = if video_mode {
+        (MINI_VIDEO_WIDTH, MINI_VIDEO_HEIGHT)
+    } else {
+        (MINI_COMPACT_WIDTH, MINI_COMPACT_HEIGHT)
+    };
+
+    let scale = win.scale_factor().unwrap_or(1.0).max(0.5);
+    let cur_pos = win.outer_position().ok();
+    let cur_size = win.outer_size().ok();
+    let monitor = win
+        .current_monitor()
+        .ok()
+        .flatten()
+        .or_else(|| app.primary_monitor().ok().flatten());
+
+    let next_pos = if let (Some(pos), Some(size)) = (cur_pos, cur_size) {
+        let cur_x = pos.x as f64 / scale;
+        let cur_y = pos.y as f64 / scale;
+        let cur_w = size.width as f64 / scale;
+        let cur_h = size.height as f64 / scale;
+
+        // Anchor bottom-right corner so expanding upward into MV mode stays clear of the taskbar
+        let mut x = cur_x + (cur_w - target_w);
+        let mut y = cur_y + (cur_h - target_h);
+
+        if let Some(m) = monitor {
+            let m_scale = m.scale_factor().max(0.5);
+            let m_pos = m.position();
+            let m_size = m.size();
+            let min_x = m_pos.x as f64 / m_scale + 12.0;
+            let min_y = m_pos.y as f64 / m_scale + 12.0;
+            let max_x = (m_pos.x as f64 + m_size.width as f64) / m_scale - target_w - 12.0;
+            let max_y = (m_pos.y as f64 + m_size.height as f64) / m_scale - target_h - 48.0;
+            if max_x >= min_x {
+                x = x.clamp(min_x, max_x);
+            }
+            if max_y >= min_y {
+                y = y.clamp(min_y, max_y);
+            }
+        }
+        Some((x, y))
+    } else {
+        None
+    };
+
+    win.set_size(tauri::LogicalSize::new(target_w, target_h))
+        .map_err(|e| format!("Failed resizing Mini Player: {e}"))?;
+    if let Some((x, y)) = next_pos {
+        let _ = win.set_position(tauri::LogicalPosition::new(x, y));
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -1516,6 +1578,7 @@ pub fn run() {
             open_external_url,
             toggle_mini_player,
             is_mini_player_open,
+            set_mini_player_mode,
             focus_main_window,
             open_ytm_login_window,
             complete_ytm_login_from_window,

@@ -696,6 +696,8 @@ export default function App() {
       isLiked: track ? likedIdsRef.current.has(track.videoId) : false,
       currentTime: cur,
       duration: dur,
+      playbackSpeed: settingsRef.current.playbackSpeed,
+      emittedAtMs: Date.now(),
       activeLyric,
       activeRomanized,
       accentRgb,
@@ -1482,6 +1484,9 @@ export default function App() {
       } else if (act.type === "seek" && typeof act.value === "number") {
         if (engineRef.current?.hasActiveSource()) {
           engineRef.current.seek(act.value);
+          currentTimeRef.current = act.value;
+          lastMiniEmitAtRef.current = performance.now();
+          broadcastMiniPlayerStateRef.current();
           setDiscordSyncNonce((n) => n + 1);
         }
       }

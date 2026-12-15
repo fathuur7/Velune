@@ -316,6 +316,8 @@ export interface MiniPlayerPayload {
   isLiked: boolean;
   currentTime: number;
   duration: number;
+  playbackSpeed?: number;
+  emittedAtMs?: number;
   activeLyric: string | null;
   activeRomanized: string | null;
   accentRgb: string;
