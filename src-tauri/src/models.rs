@@ -473,8 +473,22 @@ pub struct FriendsActivityFeed {
 pub struct UpdateCheckResult {
     pub current_version: String,
     pub latest_version: String,
+    pub tag_name: String,
     pub has_update: bool,
     pub release_url: String,
+    pub can_self_update: bool,
+    pub download_url: Option<String>,
+    pub checksum_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateProgressEvent {
+    pub stage: String, // "checking" | "downloading" | "verifying" | "installing" | "restarting" | "error"
+    pub downloaded_bytes: u64,
+    pub total_bytes: Option<u64>,
+    pub percent: Option<u8>,
+    pub message: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

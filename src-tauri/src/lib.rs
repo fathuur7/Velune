@@ -69,6 +69,7 @@ pub struct AppState {
     pub discord_rpc: DiscordRpcManager,
     pub hotkeys: GlobalHotkeyManager,
     pub is_quitting: Arc<AtomicBool>,
+    pub is_updating: Arc<AtomicBool>,
 }
 
 fn resolve_data_dir() -> PathBuf {
@@ -982,6 +983,71 @@ async fn check_for_updates(state: State<'_, AppState>) -> Result<UpdateCheckResu
 }
 
 #[tauri::command]
+async fn install_update(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    tag_name: String,
+) -> Result<(), String> {
+    if state
+        .is_updating
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return Err("An update is already in progress".to_string());
+    }
+
+    let app_for_progress = app.clone();
+    let result = updater::download_and_install_update(&state.http, &tag_name, move |ev| {
+        let _ = app_for_progress.emit("update-progress", &ev);
+    })
+    .await;
+
+    match result {
+        Ok(new_exe) => {
+            state.is_quitting.store(true, Ordering::SeqCst);
+            state.hotkeys.shutdown();
+            state.discord_rpc.disconnect().await;
+            if let Some(mini) = app.get_webview_window(MINI_PLAYER_WINDOW_LABEL) {
+                let _ = mini.close();
+            }
+
+            let pid = std::process::id().to_string();
+            if let Err(err) = std::process::Command::new(&new_exe)
+                .arg("--wait-pid")
+                .arg(&pid)
+                .spawn()
+            {
+                state.is_updating.store(false, Ordering::SeqCst);
+                state.is_quitting.store(false, Ordering::SeqCst);
+                return Err(format!("Updated executable installed, but relaunch failed: {err}"));
+            }
+
+            // Brief delay so the final "restarting" event reaches the frontend before exit
+            let app_to_exit = app.clone();
+            tokio::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+                app_to_exit.exit(0);
+            });
+            Ok(())
+        }
+        Err(err) => {
+            state.is_updating.store(false, Ordering::SeqCst);
+            let _ = app.emit(
+                "update-progress",
+                crate::models::UpdateProgressEvent {
+                    stage: "error".to_string(),
+                    downloaded_bytes: 0,
+                    total_bytes: None,
+                    percent: None,
+                    message: err.clone(),
+                },
+            );
+            Err(err)
+        }
+    }
+}
+
+#[tauri::command]
 fn open_external_url(url: String) -> Result<(), String> {
     let trimmed = url.trim();
     let allowed = trimmed.starts_with("https://github.com/fathuur7/Velune")
@@ -1178,8 +1244,13 @@ fn show_main_window(app: &AppHandle) {
     }
 }
 
+pub fn wait_for_updater_parent_exit() {
+    updater::wait_for_parent_pid_exit();
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    updater::cleanup_stale_update_files();
     let data_dir = resolve_data_dir();
     let _log_guard = init_logging(&data_dir);
     info!("Starting Velune Desktop (data_dir={})", data_dir.display());
@@ -1253,6 +1324,7 @@ pub fn run() {
     let discord_rpc = DiscordRpcManager::new();
     let hotkeys = GlobalHotkeyManager::new();
     let is_quitting = Arc::new(AtomicBool::new(false));
+    let is_updating = Arc::new(AtomicBool::new(false));
     let app_state = AppState {
         http,
         innertube,
@@ -1265,6 +1337,7 @@ pub fn run() {
         discord_rpc,
         hotkeys,
         is_quitting: is_quitting.clone(),
+        is_updating,
     };
 
     let builder = tauri::Builder::default()
@@ -1439,6 +1512,7 @@ pub fn run() {
             get_listenbrainz_friends_feed,
             save_share_card_png,
             check_for_updates,
+            install_update,
             open_external_url,
             toggle_mini_player,
             is_mini_player_open,

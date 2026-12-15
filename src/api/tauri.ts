@@ -135,6 +135,7 @@ export const api = {
   saveShareCardPng: (filename: string, pngBase64: string) =>
     invoke<string>("save_share_card_png", { filename, pngBase64 }),
   checkForUpdates: () => invoke<UpdateCheckResult>("check_for_updates"),
+  installUpdate: (tagName: string) => invoke<void>("install_update", { tagName }),
   openExternalUrl: (url: string) => invoke<void>("open_external_url", { url }),
   toggleMiniPlayer: () => invoke<boolean>("toggle_mini_player"),
   isMiniPlayerOpen: () => invoke<boolean>("is_mini_player_open"),

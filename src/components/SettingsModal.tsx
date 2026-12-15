@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import {
+  ArrowUpCircle,
   Check,
   ExternalLink,
   Eye,
@@ -11,8 +12,14 @@ import {
   SlidersHorizontal,
   X,
 } from "lucide-react";
-import { api } from "../api/tauri";
-import type { AppSettings, DiscordDisplayMode, DiscordRpcStatus } from "../types/music";
+import { api, formatBytes } from "../api/tauri";
+import type {
+  AppSettings,
+  DiscordDisplayMode,
+  DiscordRpcStatus,
+  UpdateCheckResult,
+  UpdateProgressEvent,
+} from "../types/music";
 
 export type SettingsTabId = "playback" | "storage" | "desktop";
 
@@ -21,9 +28,13 @@ export interface SettingsModalProps {
   initialTab?: SettingsTabId;
   settings: AppSettings;
   discordStatus: DiscordRpcStatus | null;
+  updateInfo: UpdateCheckResult | null;
+  updateProgress: UpdateProgressEvent | null;
+  installingUpdate: boolean;
   checkingUpdates: boolean;
   onUpdateSettings: (patch: Partial<AppSettings>) => void;
   onCheckUpdatesNow: () => void;
+  onInstallUpdate: () => void;
   onClose: () => void;
 }
 
@@ -94,9 +105,13 @@ export function SettingsModal({
   initialTab = "playback",
   settings,
   discordStatus,
+  updateInfo,
+  updateProgress,
+  installingUpdate,
   checkingUpdates,
   onUpdateSettings,
   onCheckUpdatesNow,
+  onInstallUpdate,
   onClose,
 }: SettingsModalProps) {
   const [activeTab, setActiveTab] = useState<SettingsTabId>(initialTab);
@@ -756,34 +771,146 @@ export function SettingsModal({
                   </div>
                 </div>
 
-                {/* Check for updates */}
-                <div className="py-4 last:pb-1 flex items-center justify-between gap-4">
-                  <div className="min-w-0">
-                    <div className="text-[13.5px] font-medium text-[#f5f5f4]">
-                      Check for updates on startup
+                {/* Check for updates & In-App Self-Updater */}
+                <div className="py-4 last:pb-1 space-y-3">
+                  <div className="flex items-center justify-between gap-4">
+                    <div className="min-w-0">
+                      <div className="text-[13.5px] font-medium text-[#f5f5f4]">
+                        Check for updates on startup
+                      </div>
+                      <p className="text-xs text-[#8a8782] mt-0.5 leading-relaxed">
+                        Verify new GitHub releases with SHA-256 and update directly in-app on Windows.
+                      </p>
                     </div>
-                    <p className="text-xs text-[#8a8782] mt-0.5 leading-relaxed">
-                      Notify when a newer GitHub release is available.
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-2.5 shrink-0">
-                    <button
-                      type="button"
-                      disabled={checkingUpdates}
-                      onClick={onCheckUpdatesNow}
-                      className="pressable inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/[0.07] hover:bg-white/[0.12] text-xs font-medium text-[#e7e5e4] disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pill-border)]"
-                    >
-                      <RefreshCw
-                        className={`w-3.5 h-3.5 ${checkingUpdates ? "animate-spin" : ""}`}
+                    <div className="flex items-center gap-2.5 shrink-0">
+                      <button
+                        type="button"
+                        disabled={checkingUpdates || installingUpdate}
+                        onClick={onCheckUpdatesNow}
+                        className="pressable inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/[0.07] hover:bg-white/[0.12] text-xs font-medium text-[#e7e5e4] disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pill-border)]"
+                      >
+                        <RefreshCw
+                          className={`w-3.5 h-3.5 ${checkingUpdates ? "animate-spin" : ""}`}
+                        />
+                        <span>{checkingUpdates ? "Checking…" : "Check"}</span>
+                      </button>
+                      <SettingsToggle
+                        checked={settings.checkUpdates}
+                        label="Check for updates on startup"
+                        onChange={(v) => onUpdateSettings({ checkUpdates: v })}
                       />
-                      <span>{checkingUpdates ? "Checking…" : "Check"}</span>
-                    </button>
-                    <SettingsToggle
-                      checked={settings.checkUpdates}
-                      label="Check for updates on startup"
-                      onChange={(v) => onUpdateSettings({ checkUpdates: v })}
-                    />
+                    </div>
                   </div>
+
+                  {updateInfo?.hasUpdate && (
+                    <div className="p-3.5 rounded-xl bg-[#171716] space-y-3">
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2 text-xs font-semibold text-[#f5f5f4]">
+                            <ArrowUpCircle className="w-4 h-4 text-[var(--accent)] shrink-0" />
+                            <span>
+                              Velune Desktop v{updateInfo.latestVersion} is available
+                            </span>
+                          </div>
+                          <p className="text-[11.5px] text-[#8a8782] mt-0.5">
+                            {updateInfo.canSelfUpdate
+                              ? `Current v${updateInfo.currentVersion} · Downloads portable build, verifies SHA-256, and restarts automatically.`
+                              : `Current v${updateInfo.currentVersion} · Download the latest build from GitHub Releases.`}
+                          </p>
+                        </div>
+
+                        <div className="flex items-center gap-2 shrink-0">
+                          {updateInfo.canSelfUpdate ? (
+                            <button
+                              type="button"
+                              disabled={installingUpdate}
+                              onClick={onInstallUpdate}
+                              className="pressable inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#f5f5f4] hover:brightness-95 text-[#0b0b0a] text-xs font-semibold disabled:opacity-60"
+                            >
+                              {installingUpdate ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : (
+                                <ArrowUpCircle className="w-3.5 h-3.5" />
+                              )}
+                              <span>
+                                {installingUpdate ? "Updating…" : "Update & Restart"}
+                              </span>
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void api.openExternalUrl(updateInfo.releaseUrl).catch(() => {})
+                              }
+                              className="pressable inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#f5f5f4] hover:brightness-95 text-[#0b0b0a] text-xs font-semibold"
+                            >
+                              <span>Download</span>
+                              <ExternalLink className="w-3 h-3" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      {updateProgress && (
+                        <div className="space-y-1.5">
+                          <div className="flex items-center justify-between text-[11px]">
+                            <span
+                              className={
+                                updateProgress.stage === "error"
+                                  ? "text-rose-400"
+                                  : "text-[#c8c5be]"
+                              }
+                            >
+                              {updateProgress.message}
+                            </span>
+                            {updateProgress.totalBytes ? (
+                              <span className="font-mono-num text-[#8a8782] shrink-0">
+                                {formatBytes(updateProgress.downloadedBytes)} /{" "}
+                                {formatBytes(updateProgress.totalBytes)}
+                                {updateProgress.percent != null
+                                  ? ` (${updateProgress.percent}%)`
+                                  : ""}
+                              </span>
+                            ) : updateProgress.downloadedBytes > 0 ? (
+                              <span className="font-mono-num text-[#8a8782] shrink-0">
+                                {formatBytes(updateProgress.downloadedBytes)}
+                              </span>
+                            ) : null}
+                          </div>
+
+                          {updateProgress.stage !== "error" && (
+                            <div className="h-1.5 rounded-full bg-white/[0.08] overflow-hidden">
+                              <div
+                                className="h-full bg-[var(--accent)] rounded-full transition-[width] duration-150"
+                                style={{
+                                  width: `${
+                                    updateProgress.percent != null
+                                      ? Math.max(4, updateProgress.percent)
+                                      : updateProgress.stage === "checking"
+                                        ? 10
+                                        : 100
+                                  }%`,
+                                }}
+                              />
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      <div className="flex items-center justify-end">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void api.openExternalUrl(updateInfo.releaseUrl).catch(() => {})
+                          }
+                          className="pressable inline-flex items-center gap-1 text-[11px] text-[#9b9994] hover:text-[#f5f5f4]"
+                        >
+                          <span>View release notes on GitHub</span>
+                          <ExternalLink className="w-3 h-3" />
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
               </div>
             )}

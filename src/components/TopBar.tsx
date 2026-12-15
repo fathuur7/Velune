@@ -8,6 +8,7 @@ import {
   Settings,
   User,
   ArrowUpCircle,
+  Loader2,
 } from "lucide-react";
 import { api, proxyImageUrl } from "../api/tauri";
 import type {
@@ -16,6 +17,7 @@ import type {
   SearchSuggestionsData,
   Track,
   UpdateCheckResult,
+  UpdateProgressEvent,
 } from "../types/music";
 
 interface TopBarProps {
@@ -28,6 +30,8 @@ interface TopBarProps {
   settingsOpen?: boolean;
   account: AccountProfile | null;
   updateInfo: UpdateCheckResult | null;
+  updateProgress: UpdateProgressEvent | null;
+  installingUpdate: boolean;
   serverPort: number;
   serverToken: string;
   onBack: () => void;
@@ -54,6 +58,8 @@ export function TopBar({
   settingsOpen = false,
   account,
   updateInfo,
+  updateProgress,
+  installingUpdate,
   serverPort,
   serverToken,
   onBack,
@@ -248,16 +254,36 @@ export function TopBar({
 
       {/* Update Chip + Sound + Settings + Account */}
       <div className="flex items-center gap-1.5">
-        {updateInfo?.hasUpdate && (
+        {installingUpdate && updateProgress && (
+          <button
+            type="button"
+            onClick={onOpenUpdate}
+            className="inline-flex items-center gap-1.5 px-2.5 h-7 rounded-lg bg-[var(--pill-bg)] text-[11.5px] font-medium text-[var(--accent)] mr-0.5"
+            title={updateProgress.message}
+          >
+            <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+            <span className="font-num">
+              {updateProgress.stage === "downloading" && updateProgress.percent != null
+                ? `Updating ${updateProgress.percent}%`
+                : updateProgress.stage === "verifying"
+                  ? "Verifying…"
+                  : updateProgress.stage === "installing" || updateProgress.stage === "restarting"
+                    ? "Restarting…"
+                    : "Updating…"}
+            </span>
+          </button>
+        )}
+
+        {!installingUpdate && updateInfo?.hasUpdate && (
           <div className="inline-flex items-center gap-1 pl-2.5 pr-1 h-7 rounded-lg bg-[var(--pill-bg)] text-[11.5px] font-medium text-[var(--accent)] mr-0.5">
             <button
               type="button"
               onClick={onOpenUpdate}
               className="inline-flex items-center gap-1.5 hover:underline"
-              title={`Open Velune Desktop v${updateInfo.latestVersion} release page`}
+              title={`Velune Desktop v${updateInfo.latestVersion} available — open update controls`}
             >
               <ArrowUpCircle className="w-3.5 h-3.5 shrink-0" />
-              <span className="font-num">v{updateInfo.latestVersion}</span>
+              <span className="font-num">Update v{updateInfo.latestVersion}</span>
             </button>
             <button
               type="button"

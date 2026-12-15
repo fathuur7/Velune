@@ -29,6 +29,7 @@ import {
   type SponsorSegment,
   type Track,
   type UpdateCheckResult,
+  type UpdateProgressEvent,
   type YtmSyncResult,
 } from "./types/music";
 import { Sidebar } from "./components/Sidebar";
@@ -149,6 +150,8 @@ export default function App() {
   const [discordStatus, setDiscordStatus] = useState<DiscordRpcStatus | null>(null);
   const [discordSyncNonce, setDiscordSyncNonce] = useState(0);
   const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
+  const [updateProgress, setUpdateProgress] = useState<UpdateProgressEvent | null>(null);
+  const [installingUpdate, setInstallingUpdate] = useState(false);
   const [checkingUpdates, setCheckingUpdates] = useState(false);
 
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
@@ -951,6 +954,56 @@ export default function App() {
     broadcastMiniPlayerState,
   ]);
 
+  // Listen for live in-app self-updater progress events from Rust
+  useEffect(() => {
+    let unlisten: (() => void) | null = null;
+    void listen<UpdateProgressEvent>("update-progress", (ev) => {
+      if (ev.payload) {
+        setUpdateProgress(ev.payload);
+        if (ev.payload.stage === "error") {
+          setInstallingUpdate(false);
+        }
+      }
+    }).then((fn) => {
+      unlisten = fn;
+    });
+    return () => {
+      unlisten?.();
+    };
+  }, []);
+
+  const handleInstallUpdate = useCallback(async () => {
+    if (!updateInfo?.tagName || installingUpdate) return;
+    if (!updateInfo.canSelfUpdate) {
+      if (updateInfo.releaseUrl) {
+        void api.openExternalUrl(updateInfo.releaseUrl).catch(() => {});
+      }
+      return;
+    }
+    setInstallingUpdate(true);
+    setUpdateProgress({
+      stage: "checking",
+      downloadedBytes: 0,
+      totalBytes: null,
+      percent: null,
+      message: `Preparing Velune Desktop ${updateInfo.tagName}…`,
+    });
+    try {
+      await api.installUpdate(updateInfo.tagName);
+    } catch (err) {
+      setInstallingUpdate(false);
+      const msg = err instanceof Error ? err.message : String(err);
+      setUpdateProgress({
+        stage: "error",
+        downloadedBytes: 0,
+        totalBytes: null,
+        percent: null,
+        message: msg,
+      });
+      pushToast(`Update failed: ${msg}`, "error");
+    }
+  }, [updateInfo, installingUpdate, pushToast]);
+
   // Check for GitHub Releases updates once after startup (rate-limit free redirect check)
   const runUpdateCheck = useCallback(
     async (manual: boolean) => {
@@ -1632,6 +1685,8 @@ export default function App() {
             settingsOpen={settingsOpen}
             account={account}
             updateInfo={updateInfo}
+            updateProgress={updateProgress}
+            installingUpdate={installingUpdate}
             serverPort={serverPort}
             serverToken={serverToken}
             onBack={() => setNavPos((p) => Math.max(0, p - 1))}
@@ -1652,9 +1707,8 @@ export default function App() {
             }}
             onOpenAccount={() => setAccountOpen(true)}
             onOpenUpdate={() => {
-              if (updateInfo?.releaseUrl) {
-                void api.openExternalUrl(updateInfo.releaseUrl).catch(() => {});
-              }
+              setSettingsInitialTab("desktop");
+              setSettingsOpen(true);
             }}
             onDismissUpdate={() => setUpdateInfo(null)}
             onPlayTrack={(t) => handlePlayTrack(t)}
@@ -2089,9 +2143,13 @@ export default function App() {
         initialTab={settingsInitialTab}
         settings={settings}
         discordStatus={discordStatus}
+        updateInfo={updateInfo}
+        updateProgress={updateProgress}
+        installingUpdate={installingUpdate}
         checkingUpdates={checkingUpdates}
         onUpdateSettings={updateSettings}
         onCheckUpdatesNow={() => void runUpdateCheck(true)}
+        onInstallUpdate={() => void handleInstallUpdate()}
         onClose={() => setSettingsOpen(false)}
       />
 

@@ -293,8 +293,20 @@ export interface FriendsActivityFeed {
 export interface UpdateCheckResult {
   currentVersion: string;
   latestVersion: string;
+  tagName: string;
   hasUpdate: boolean;
   releaseUrl: string;
+  canSelfUpdate: boolean;
+  downloadUrl: string | null;
+  checksumUrl: string | null;
+}
+
+export interface UpdateProgressEvent {
+  stage: "checking" | "downloading" | "verifying" | "installing" | "restarting" | "error" | string;
+  downloadedBytes: number;
+  totalBytes: number | null;
+  percent: number | null;
+  message: string;
 }
 
 export interface MiniPlayerPayload {
