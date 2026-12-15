@@ -732,6 +732,16 @@ const QuickPickRow = memo(function QuickPickRow({
 });
 
 /** Authentic YouTube Music Desktop 4-row dense multi-column horizontal Quick Picks grid */
+const SHELF_EMOJI_RE = /[\p{Extended_Pictographic}\u{1F1E6}-\u{1F1FF}\uFE0F\u200D\u20E3]+/gu;
+
+function cleanShelfText(raw: string): string {
+  const cleaned = raw
+    .replace(SHELF_EMOJI_RE, "")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+  return cleaned || raw.trim();
+}
+
 function QuickPicksShelf({
   section,
   songs,
@@ -747,6 +757,8 @@ function QuickPicksShelf({
 }) {
   const visibleSongs = useMemo(() => songs.slice(0, 24), [songs]);
   const { scrollRef, canLeft, canRight, scrollByPage } = useHorizontalScroll(visibleSongs.length);
+  const displayTitle = cleanShelfText(section.title);
+  const displaySubtitle = section.subtitle ? cleanShelfText(section.subtitle) : null;
 
   const rowsClass =
     visibleSongs.length >= 4
@@ -761,13 +773,13 @@ function QuickPicksShelf({
     <section className="shelf-section reveal-up space-y-3" style={{ animationDelay: animDelay }}>
       <div className="flex items-end justify-between gap-4">
         <div className="min-w-0">
-          {section.subtitle && (
+          {displaySubtitle && (
             <div className="text-[11.5px] font-medium text-[#8a8781] mb-0.5 truncate">
-              {section.subtitle}
+              {displaySubtitle}
             </div>
           )}
           <h2 className="font-display text-[22px] font-semibold tracking-[-0.025em] leading-tight text-[#f5f5f4]">
-            {section.title}
+            {displayTitle}
           </h2>
         </div>
 
@@ -827,6 +839,8 @@ function ShelfView({
 
   const { scrollRef, canLeft, canRight, scrollByPage } = useHorizontalScroll(section.items.length);
   const animDelay = `${Math.min(sectionIndex + 1, 6) * 45}ms`;
+  const displayTitle = cleanShelfText(section.title);
+  const displaySubtitle = section.subtitle ? cleanShelfText(section.subtitle) : null;
 
   // Authentic YouTube Music Desktop 4-row dense multi-column Quick Picks grid
   if (section.layout === "quick_picks" && songsOnly.length > 0) {
@@ -847,13 +861,13 @@ function ShelfView({
       <section className="shelf-section reveal-up space-y-2.5" style={{ animationDelay: animDelay }}>
         <div className="flex items-end justify-between gap-4">
           <div className="min-w-0">
-            {section.subtitle && (
+            {displaySubtitle && (
               <div className="text-[11.5px] font-medium text-[#8a8781] mb-0.5 truncate">
-                {section.subtitle}
+                {displaySubtitle}
               </div>
             )}
             <h2 className="font-display text-[20px] font-semibold tracking-[-0.02em] leading-tight text-[#f5f5f4]">
-              {section.title}
+              {displayTitle}
             </h2>
           </div>
           {songsOnly.length > 1 && (
@@ -909,13 +923,13 @@ function ShelfView({
     <section className="shelf-section reveal-up space-y-3.5" style={{ animationDelay: animDelay }}>
       <div className="flex items-end justify-between gap-4">
         <div className="min-w-0">
-          {section.subtitle && (
+          {displaySubtitle && (
             <div className="text-[11.5px] font-medium text-[#8a8781] mb-0.5 truncate">
-              {section.subtitle}
+              {displaySubtitle}
             </div>
           )}
           <h2 className="font-display text-[22px] font-semibold tracking-[-0.025em] leading-tight text-[#f5f5f4]">
-            {section.title}
+            {displayTitle}
           </h2>
         </div>
 
