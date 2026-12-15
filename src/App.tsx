@@ -509,7 +509,13 @@ export default function App() {
         });
 
         engineRef.current?.updateMediaSession(track, {
-          onPlay: () => void handleTogglePlayRef.current(),
+          onPlay: () => {
+            if (engineRef.current?.hasActiveSource()) {
+              void engineRef.current.play();
+            } else {
+              void handleTogglePlayRef.current();
+            }
+          },
           onPause: () => engineRef.current?.pause(),
           onPrev: () => void handlePrevRef.current(),
           onNext: () => void handleNextRef.current(false),
@@ -611,8 +617,16 @@ export default function App() {
       if (q.length === 0 || idx < 0) return;
 
       if (repeatRef.current === "one") {
-        engineRef.current?.seek(0);
-        await engineRef.current?.togglePlayPause();
+        skippedSponsorUuidsRef.current.clear();
+        if (engineRef.current?.hasActiveSource()) {
+          await engineRef.current.restartCurrent();
+          currentTimeRef.current = 0;
+          lastMiniEmitAtRef.current = performance.now();
+          broadcastMiniPlayerStateRef.current();
+          setDiscordSyncNonce((n) => n + 1);
+        } else {
+          await startPlayingTrack(q[idx], false, 0);
+        }
         return;
       }
 
@@ -796,11 +810,12 @@ export default function App() {
     if (!engine) return;
     engine.setVolume(settings.volume, muted);
     engine.setCrossfadeSeconds(settings.crossfadeSeconds);
+    engine.setRepeatOne(repeat === "one");
     engine.setLoudnessNormalization(settings.loudnessNormalization);
     engine.setEq(settings.eqEnabled, settings.eqBands);
     engine.setPlaybackSpeed(settings.playbackSpeed, settings.preservePitch);
     void engine.setOutputDevice(settings.audioOutputDeviceId);
-  }, [settings, muted]);
+  }, [settings, muted, repeat]);
 
   // Sleep Timer countdown + smooth 8-second fade-out before pausing
   useEffect(() => {

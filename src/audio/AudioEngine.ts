@@ -43,6 +43,7 @@ export class DualDeckAudioEngine {
   private sleepFadeMultiplier = 1.0;
   private outputDeviceId = "";
   private crossfadeSeconds = 3.0;
+  private repeatOne = false;
   private loudnessEnabled = true;
   private currentLoudnessDb: number | null = null;
   private eqEnabled = false;
@@ -114,6 +115,7 @@ export class DualDeckAudioEngine {
       this.notifyTime(cur, dur);
 
       if (
+        !this.repeatOne &&
         this.crossfadeSeconds >= 0.5 &&
         dur > this.crossfadeSeconds + 4 &&
         dur - cur <= this.crossfadeSeconds &&
@@ -390,6 +392,34 @@ export class DualDeckAudioEngine {
     }
   }
 
+  public async play(): Promise<void> {
+    this.cancelAutoSuspend();
+    this.ensureAudioGraph();
+    const deck = this.decks[this.activeIdx];
+    if (!deck.audio.src) return;
+    if (this.ctx?.state === "suspended") {
+      await this.ctx.resume();
+    }
+    if (deck.audio.paused) {
+      await deck.audio.play();
+    }
+  }
+
+  public async restartCurrent(): Promise<void> {
+    this.cancelAutoSuspend();
+    this.ensureAudioGraph();
+    const deck = this.decks[this.activeIdx];
+    if (!deck.audio.src) return;
+    if (this.ctx?.state === "suspended") {
+      await this.ctx.resume();
+    }
+    this.crossfadeTriggeredForUrl = "";
+    const dur = Number.isFinite(deck.audio.duration) ? deck.audio.duration : 0;
+    deck.audio.currentTime = 0;
+    this.notifyTime(0, dur);
+    await deck.audio.play();
+  }
+
   public async togglePlayPause(): Promise<void> {
     this.cancelAutoSuspend();
     this.ensureAudioGraph();
@@ -484,6 +514,10 @@ export class DualDeckAudioEngine {
 
   public setCrossfadeSeconds(sec: number): void {
     this.crossfadeSeconds = Math.max(0, Math.min(12, sec));
+  }
+
+  public setRepeatOne(enabled: boolean): void {
+    this.repeatOne = enabled;
   }
 
   public setLoudnessNormalization(enabled: boolean): void {
