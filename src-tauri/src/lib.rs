@@ -54,8 +54,14 @@ const TRAY_ID: &str = "velune-tray";
 const MINI_PLAYER_WINDOW_LABEL: &str = "mini-player";
 const MINI_COMPACT_WIDTH: f64 = 368.0;
 const MINI_COMPACT_HEIGHT: f64 = 132.0;
+const MINI_COMPACT_MIN_WIDTH: f64 = 320.0;
+const MINI_COMPACT_MAX_WIDTH: f64 = 640.0;
 const MINI_VIDEO_WIDTH: f64 = 384.0;
 const MINI_VIDEO_HEIGHT: f64 = 310.0;
+const MINI_VIDEO_MIN_WIDTH: f64 = 320.0;
+const MINI_VIDEO_MIN_HEIGHT: f64 = 274.0;
+const MINI_VIDEO_MAX_WIDTH: f64 = 1280.0;
+const MINI_VIDEO_MAX_HEIGHT: f64 = 814.0;
 const YTM_LOGIN_WINDOW_LABEL: &str = "ytm-login";
 const YTM_LOGIN_URL: &str = "https://accounts.google.com/ServiceLogin?service=youtube&uilel=3&passive=true&continue=https%3A%2F%2Fmusic.youtube.com%2F&hl=en";
 const YTM_COOKIE_ORIGIN: &str = "https://music.youtube.com/";
@@ -1156,7 +1162,11 @@ fn toggle_mini_player_window(app: &AppHandle) -> Result<bool, String> {
         )
         .title("Velune Mini")
         .inner_size(width, height)
-        .resizable(false)
+        .min_inner_size(MINI_COMPACT_MIN_WIDTH, MINI_COMPACT_HEIGHT)
+        .max_inner_size(MINI_COMPACT_MAX_WIDTH, MINI_COMPACT_HEIGHT)
+        .resizable(true)
+        .maximizable(false)
+        .minimizable(false)
         .decorations(false)
         .always_on_top(true)
         .skip_taskbar(true)
@@ -1213,15 +1223,69 @@ fn is_mini_player_open(app: AppHandle) -> bool {
     app.get_webview_window(MINI_PLAYER_WINDOW_LABEL).is_some()
 }
 
+fn compute_mini_player_bounds(
+    video_mode: bool,
+    requested_width: Option<f64>,
+    requested_height: Option<f64>,
+    monitor_logical_size: Option<(f64, f64)>,
+) -> ((f64, f64), (f64, f64), (f64, f64)) {
+    let (default_w, default_h, min_w, min_h, base_max_w, base_max_h) = if video_mode {
+        (
+            MINI_VIDEO_WIDTH,
+            MINI_VIDEO_HEIGHT,
+            MINI_VIDEO_MIN_WIDTH,
+            MINI_VIDEO_MIN_HEIGHT,
+            MINI_VIDEO_MAX_WIDTH,
+            MINI_VIDEO_MAX_HEIGHT,
+        )
+    } else {
+        (
+            MINI_COMPACT_WIDTH,
+            MINI_COMPACT_HEIGHT,
+            MINI_COMPACT_MIN_WIDTH,
+            MINI_COMPACT_HEIGHT,
+            MINI_COMPACT_MAX_WIDTH,
+            MINI_COMPACT_HEIGHT,
+        )
+    };
+
+    let (max_w, max_h) = match monitor_logical_size {
+        Some((mw, mh)) if mw.is_finite() && mh.is_finite() && mw > 0.0 && mh > 0.0 => {
+            let avail_w = (mw - 32.0).max(min_w);
+            let avail_h = (mh - 64.0).max(min_h);
+            (
+                base_max_w.min(avail_w).max(min_w),
+                base_max_h.min(avail_h).max(min_h),
+            )
+        }
+        _ => (base_max_w, base_max_h),
+    };
+
+    let target_w = requested_width
+        .filter(|w| w.is_finite() && *w > 0.0)
+        .unwrap_or(default_w)
+        .clamp(min_w, max_w);
+    let target_h = if video_mode {
+        requested_height
+            .filter(|h| h.is_finite() && *h > 0.0)
+            .unwrap_or(default_h)
+            .clamp(min_h, max_h)
+    } else {
+        MINI_COMPACT_HEIGHT
+    };
+
+    ((target_w, target_h), (min_w, min_h), (max_w, max_h))
+}
+
 #[tauri::command]
-fn set_mini_player_mode(app: AppHandle, video_mode: bool) -> Result<(), String> {
+fn set_mini_player_mode(
+    app: AppHandle,
+    video_mode: bool,
+    width: Option<f64>,
+    height: Option<f64>,
+) -> Result<(), String> {
     let Some(win) = app.get_webview_window(MINI_PLAYER_WINDOW_LABEL) else {
         return Ok(());
-    };
-    let (target_w, target_h) = if video_mode {
-        (MINI_VIDEO_WIDTH, MINI_VIDEO_HEIGHT)
-    } else {
-        (MINI_COMPACT_WIDTH, MINI_COMPACT_HEIGHT)
     };
 
     let scale = win.scale_factor().unwrap_or(1.0).max(0.5);
@@ -1232,6 +1296,18 @@ fn set_mini_player_mode(app: AppHandle, video_mode: bool) -> Result<(), String> 
         .ok()
         .flatten()
         .or_else(|| app.primary_monitor().ok().flatten());
+
+    let monitor_logical_size = monitor.as_ref().map(|m| {
+        let m_scale = m.scale_factor().max(0.5);
+        let m_size = m.size();
+        (
+            m_size.width as f64 / m_scale,
+            m_size.height as f64 / m_scale,
+        )
+    });
+
+    let ((target_w, target_h), (min_w, min_h), (max_w, max_h)) =
+        compute_mini_player_bounds(video_mode, width, height, monitor_logical_size);
 
     let next_pos = if let (Some(pos), Some(size)) = (cur_pos, cur_size) {
         let cur_x = pos.x as f64 / scale;
@@ -1263,11 +1339,23 @@ fn set_mini_player_mode(app: AppHandle, video_mode: bool) -> Result<(), String> 
         None
     };
 
+    // Clear old size constraints before resizing so Windows doesn't clamp to the previous mode's bounds
+    let _ = win.set_min_size(None::<tauri::Size>);
+    let _ = win.set_max_size(None::<tauri::Size>);
+    let _ = win.set_resizable(true);
+
     win.set_size(tauri::LogicalSize::new(target_w, target_h))
         .map_err(|e| format!("Failed resizing Mini Player: {e}"))?;
     if let Some((x, y)) = next_pos {
         let _ = win.set_position(tauri::LogicalPosition::new(x, y));
     }
+
+    let _ = win.set_min_size(Some(tauri::Size::Logical(tauri::LogicalSize::new(
+        min_w, min_h,
+    ))));
+    let _ = win.set_max_size(Some(tauri::Size::Logical(tauri::LogicalSize::new(
+        max_w, max_h,
+    ))));
     Ok(())
 }
 
@@ -1909,5 +1997,41 @@ mod live_tests {
             yt_lyr.lines.len(),
             yt_lyr.plain.is_some()
         );
+    }
+
+    #[test]
+    fn mini_player_bounds_clamp_modes_and_small_monitors() {
+        let (mv_def, mv_min, mv_max) =
+            compute_mini_player_bounds(true, None, None, Some((1920.0, 1080.0)));
+        assert_eq!(mv_def, (MINI_VIDEO_WIDTH, MINI_VIDEO_HEIGHT));
+        assert_eq!(mv_min, (MINI_VIDEO_MIN_WIDTH, MINI_VIDEO_MIN_HEIGHT));
+        assert_eq!(mv_max, (MINI_VIDEO_MAX_WIDTH, MINI_VIDEO_MAX_HEIGHT));
+
+        let (mv_clamped, _, mv_small_max) = compute_mini_player_bounds(
+            true,
+            Some(2000.0),
+            Some(1200.0),
+            Some((1024.0, 600.0)),
+        );
+        assert_eq!(mv_small_max, (992.0, 536.0));
+        assert_eq!(mv_clamped, (992.0, 536.0));
+
+        let (mv_bad, _, _) = compute_mini_player_bounds(
+            true,
+            Some(f64::NAN),
+            Some(-10.0),
+            Some((1920.0, 1080.0)),
+        );
+        assert_eq!(mv_bad, (MINI_VIDEO_WIDTH, MINI_VIDEO_HEIGHT));
+
+        let (compact_custom, compact_min, compact_max) = compute_mini_player_bounds(
+            false,
+            Some(500.0),
+            Some(400.0),
+            Some((1920.0, 1080.0)),
+        );
+        assert_eq!(compact_custom, (500.0, MINI_COMPACT_HEIGHT));
+        assert_eq!(compact_min, (MINI_COMPACT_MIN_WIDTH, MINI_COMPACT_HEIGHT));
+        assert_eq!(compact_max, (MINI_COMPACT_MAX_WIDTH, MINI_COMPACT_HEIGHT));
     }
 }

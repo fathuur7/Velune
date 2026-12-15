@@ -26,6 +26,21 @@ import {
   computeVideoCorrection,
   mapAudioToVideoTime,
 } from "../utils/videoSync";
+import {
+  MINI_COMPACT_DEFAULT_WIDTH,
+  MINI_COMPACT_HEIGHT,
+  MINI_MV_MIN_HEIGHT,
+  MINI_MV_MIN_WIDTH,
+  clampMiniCompactWidth,
+  clampMiniMvSize,
+  getMiniMvPresetLabel,
+  getNextMiniMvPreset,
+  loadSavedCompactWidth,
+  loadSavedMiniMvSize,
+  saveCompactWidth,
+  saveMiniMvSize,
+  type MiniSize,
+} from "../utils/miniPlayerSize";
 
 const INITIAL_STATE: MiniPlayerPayload = {
   track: null,
@@ -50,15 +65,20 @@ interface ClockAnchor {
 export function MiniPlayer() {
   const [state, setState] = useState<MiniPlayerPayload>(INITIAL_STATE);
   const [videoMode, setVideoMode] = useState(false);
-  const [videoQuality, setVideoQuality] = useState<480 | 720>(480);
+  const [videoQuality, setVideoQuality] = useState<480 | 720 | 1080>(480);
   const [videoInfo, setVideoInfo] = useState<ResolvedVideoInfo | null>(null);
   const [videoLoading, setVideoLoading] = useState(false);
   const [videoError, setVideoError] = useState<string | null>(null);
   const [videoRetrySeq, setVideoRetrySeq] = useState(0);
   const [mvSegments, setMvSegments] = useState<SponsorSegment[]>([]);
+  const [mvWidth, setMvWidth] = useState<number>(() => loadSavedMiniMvSize().width);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const mvSegmentsRef = useRef<SponsorSegment[]>([]);
+  const mvSizeRef = useRef<MiniSize>(loadSavedMiniMvSize());
+  const compactWidthRef = useRef<number>(loadSavedCompactWidth());
+  const videoModeRef = useRef(false);
+  const modeSwitchGuardUntilRef = useRef(0);
   const lastVideoSeekAtRef = useRef(0);
   const lastSyncedAudioRef = useRef(0);
   const syncVideoNowRef = useRef<(forceSeek?: boolean) => void>(() => {});
@@ -70,6 +90,7 @@ export function MiniPlayer() {
   });
 
   mvSegmentsRef.current = mvSegments;
+  videoModeRef.current = videoMode;
 
   const getEstimatedAudioTime = useCallback(() => {
     const c = clockRef.current;
@@ -272,11 +293,81 @@ export function MiniPlayer() {
     return () => window.clearInterval(id);
   }, [videoMode, videoInfo, videoError, mvSegments, getEstimatedAudioTime, syncVideoNow]);
 
+  // Restore saved compact width on open and persist manual edge/corner resizes
+  useEffect(() => {
+    if (compactWidthRef.current !== MINI_COMPACT_DEFAULT_WIDTH) {
+      modeSwitchGuardUntilRef.current = performance.now() + 350;
+      void api
+        .setMiniPlayerMode(false, compactWidthRef.current, MINI_COMPACT_HEIGHT)
+        .catch(() => {});
+    }
+
+    let timer: number | null = null;
+    const handleWindowResize = () => {
+      if (timer !== null) window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        timer = null;
+        if (performance.now() < modeSwitchGuardUntilRef.current) return;
+        const w = Math.round(window.innerWidth);
+        const h = Math.round(window.innerHeight);
+        if (videoModeRef.current) {
+          if (w >= MINI_MV_MIN_WIDTH && h >= MINI_MV_MIN_HEIGHT) {
+            const clamped = clampMiniMvSize(w, h);
+            mvSizeRef.current = clamped;
+            setMvWidth(clamped.width);
+            saveMiniMvSize(clamped);
+          }
+        } else if (w >= MINI_MV_MIN_WIDTH && h <= 180) {
+          const clampedW = clampMiniCompactWidth(w);
+          compactWidthRef.current = clampedW;
+          saveCompactWidth(clampedW);
+        }
+      }, 180);
+    };
+
+    window.addEventListener("resize", handleWindowResize);
+    return () => {
+      if (timer !== null) window.clearTimeout(timer);
+      window.removeEventListener("resize", handleWindowResize);
+    };
+  }, []);
+
   const toggleVideoMode = () => {
     const next = !videoMode;
+    modeSwitchGuardUntilRef.current = performance.now() + 350;
     setVideoMode(next);
-    void api.setMiniPlayerMode(next).catch(() => {});
+    if (next) {
+      const saved = mvSizeRef.current;
+      setMvWidth(saved.width);
+      void api.setMiniPlayerMode(true, saved.width, saved.height).catch(() => {});
+    } else {
+      void api
+        .setMiniPlayerMode(false, compactWidthRef.current, MINI_COMPACT_HEIGHT)
+        .catch(() => {});
+    }
   };
+
+  const cycleMvSize = () => {
+    const next = getNextMiniMvPreset(mvWidth);
+    modeSwitchGuardUntilRef.current = performance.now() + 350;
+    mvSizeRef.current = { width: next.width, height: next.height };
+    setMvWidth(next.width);
+    saveMiniMvSize(mvSizeRef.current);
+    void api.setMiniPlayerMode(true, next.width, next.height).catch(() => {});
+  };
+
+  const cycleVideoQuality = () => {
+    setVideoQuality((q) => (q === 480 ? 720 : q === 720 ? 1080 : 480));
+  };
+
+  const startResize =
+    (direction: Parameters<ReturnType<typeof getCurrentWindow>["startResizeDragging"]>[0]) =>
+    (e: React.MouseEvent) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      void getCurrentWindow().startResizeDragging(direction).catch(() => {});
+    };
 
   const sendAction = (type: string, value?: number) => {
     void emit("mini-player-action", { type, value });
@@ -324,20 +415,83 @@ export function MiniPlayer() {
     }
   };
 
-  // --- MV / Picture-in-Picture Mode (384 x 310) ---
+  const mvPresetLabel = getMiniMvPresetLabel(mvWidth);
+
+  // --- MV / Picture-in-Picture Mode (Resizable, default 384 x 310) ---
   if (videoMode) {
     return (
       <div
         data-tauri-drag-region
-        className="w-screen h-screen overflow-hidden select-none bg-[#0d0d0c] text-[#f5f5f4] flex flex-col border border-white/[0.1]"
+        className="relative w-screen h-screen overflow-hidden select-none bg-[#0d0d0c] text-[#f5f5f4] flex flex-col border border-white/[0.1]"
         style={{
           backgroundImage: `radial-gradient(ellipse 80% 70% at 15% 100%, rgba(${state.accentRgb}, 0.18) 0%, transparent 72%)`,
         }}
       >
-        {/* Top 16:9 Official Music Video Stage */}
+        {/* Frameless 8-direction resize handles */}
+        <div
+          aria-hidden="true"
+          data-resize-handle="North"
+          onMouseDown={startResize("North")}
+          className="fixed top-0 left-2 right-2 h-1 z-30 cursor-ns-resize"
+        />
+        <div
+          aria-hidden="true"
+          data-resize-handle="South"
+          onMouseDown={startResize("South")}
+          className="fixed bottom-0 left-2 right-3.5 h-[3px] z-30 cursor-ns-resize"
+        />
+        <div
+          aria-hidden="true"
+          data-resize-handle="West"
+          onMouseDown={startResize("West")}
+          className="fixed top-2 bottom-2 left-0 w-1.5 z-30 cursor-ew-resize"
+        />
+        <div
+          aria-hidden="true"
+          data-resize-handle="East"
+          onMouseDown={startResize("East")}
+          className="fixed top-2 bottom-3.5 right-0 w-1.5 z-30 cursor-ew-resize"
+        />
+        <div
+          aria-hidden="true"
+          data-resize-handle="NorthWest"
+          onMouseDown={startResize("NorthWest")}
+          className="fixed top-0 left-0 w-2.5 h-2.5 z-40 cursor-nwse-resize"
+        />
+        <div
+          aria-hidden="true"
+          data-resize-handle="NorthEast"
+          onMouseDown={startResize("NorthEast")}
+          className="fixed top-0 right-0 w-2 h-2 z-40 cursor-nesw-resize"
+        />
+        <div
+          aria-hidden="true"
+          data-resize-handle="SouthWest"
+          onMouseDown={startResize("SouthWest")}
+          className="fixed bottom-0 left-0 w-2.5 h-2.5 z-40 cursor-nesw-resize"
+        />
+        <div
+          role="presentation"
+          title="Drag corner to resize"
+          data-resize-handle="SouthEast"
+          onMouseDown={startResize("SouthEast")}
+          className="fixed bottom-0 right-0 w-3.5 h-3.5 z-40 cursor-nwse-resize flex items-end justify-end p-[2px] opacity-45 hover:opacity-100 transition-opacity"
+        >
+          <svg
+            width="8"
+            height="8"
+            viewBox="0 0 8 8"
+            className="text-white/75 pointer-events-none"
+            fill="none"
+          >
+            <path d="M7 1L1 7M7 4.2L4.2 7" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
+          </svg>
+        </div>
+
+        {/* Responsive Official Music Video Stage */}
         <div
           data-tauri-drag-region
-          className="group relative w-full aspect-video bg-[#080807] overflow-hidden shrink-0 border-b border-white/[0.08]"
+          className="group relative flex-1 min-h-0 w-full bg-[#080807] overflow-hidden border-b border-white/[0.08]"
         >
           {/* Active muted video locked to main window audio clock */}
           {videoInfo && !videoError && (
@@ -350,7 +504,7 @@ export function MiniPlayer() {
               preload="auto"
               onLoadedData={() => syncVideoNow(true)}
               onError={() => setVideoError("Music video stream failed to load")}
-              className="w-full h-full object-cover pointer-events-none"
+              className="w-full h-full object-contain bg-black pointer-events-none"
             />
           )}
 
@@ -423,13 +577,22 @@ export function MiniPlayer() {
             {videoInfo && !videoError && (
               <button
                 type="button"
-                onClick={() => setVideoQuality((q) => (q === 480 ? 720 : 480))}
+                onClick={cycleVideoQuality}
                 className="px-1.5 py-0.5 rounded-full text-[10px] font-num text-white/80 hover:text-white hover:bg-white/[0.14] transition-colors"
                 title={`Switch MV quality (currently ${videoQuality}p)`}
               >
                 {videoQuality}p
               </button>
             )}
+            <button
+              type="button"
+              onClick={cycleMvSize}
+              className="px-1.5 py-0.5 rounded-full text-[10px] font-num font-medium text-white/80 hover:text-white hover:bg-white/[0.14] transition-colors"
+              title={`Cycle MV size (${mvPresetLabel}: S / M / L) — or drag any edge`}
+              aria-label="Cycle Mini Player size"
+            >
+              {mvPresetLabel}
+            </button>
             <button
               type="button"
               onClick={toggleVideoMode}
@@ -476,7 +639,7 @@ export function MiniPlayer() {
         {/* Bottom Track Info & Transport Controls */}
         <div
           data-tauri-drag-region
-          className="flex-1 min-h-0 flex flex-col justify-between px-3 pt-2 pb-1.5"
+          className="h-[84px] shrink-0 flex flex-col justify-between px-3 py-2"
         >
           <div data-tauri-drag-region className="flex items-center justify-between gap-2 min-w-0">
             <div data-tauri-drag-region className="min-w-0 flex-1">
@@ -575,7 +738,7 @@ export function MiniPlayer() {
           aria-valuemax={Math.round(state.duration)}
           aria-valuenow={Math.round(state.currentTime)}
           onClick={handleSeekClick}
-          className="w-full h-1.5 bg-white/[0.08] cursor-pointer group shrink-0"
+          className="w-full h-[7px] bg-white/[0.08] cursor-pointer group shrink-0"
         >
           <div
             className="h-full transition-[width] duration-200"
@@ -589,15 +752,28 @@ export function MiniPlayer() {
     );
   }
 
-  // --- Compact Audio Mode (368 x 132) ---
+  // --- Compact Audio Mode (Horizontally Resizable, default 368 x 132) ---
   return (
     <div
       data-tauri-drag-region
-      className="w-screen h-screen overflow-hidden select-none bg-[#0d0d0c] text-[#f5f5f4] flex flex-col justify-between border border-white/[0.1]"
+      className="relative w-screen h-screen overflow-hidden select-none bg-[#0d0d0c] text-[#f5f5f4] flex flex-col justify-between border border-white/[0.1]"
       style={{
         backgroundImage: `radial-gradient(ellipse 72% 110% at 12% 20%, rgba(${state.accentRgb}, 0.22) 0%, transparent 72%)`,
       }}
     >
+      {/* Horizontal resize handles for Compact mode */}
+      <div
+        aria-hidden="true"
+        data-resize-handle="West"
+        onMouseDown={startResize("West")}
+        className="fixed top-0 bottom-0 left-0 w-1.5 z-30 cursor-ew-resize"
+      />
+      <div
+        aria-hidden="true"
+        data-resize-handle="East"
+        onMouseDown={startResize("East")}
+        className="fixed top-0 bottom-0 right-0 w-1.5 z-30 cursor-ew-resize"
+      />
       {/* Top Row: Cover + Track Info + Window Actions */}
       <div data-tauri-drag-region className="flex items-center gap-3 px-3 pt-2.5">
         <div

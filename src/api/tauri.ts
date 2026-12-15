@@ -139,8 +139,8 @@ export const api = {
   openExternalUrl: (url: string) => invoke<void>("open_external_url", { url }),
   toggleMiniPlayer: () => invoke<boolean>("toggle_mini_player"),
   isMiniPlayerOpen: () => invoke<boolean>("is_mini_player_open"),
-  setMiniPlayerMode: (videoMode: boolean) =>
-    invoke<void>("set_mini_player_mode", { videoMode }),
+  setMiniPlayerMode: (videoMode: boolean, width?: number, height?: number) =>
+    invoke<void>("set_mini_player_mode", { videoMode, width, height }),
   focusMainWindow: () => invoke<void>("focus_main_window"),
 
   openYtmLoginWindow: () => invoke<void>("open_ytm_login_window"),
