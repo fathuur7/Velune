@@ -35,11 +35,12 @@ jobs:
           Unofficial community desktop YouTube Music client built with Rust + Tauri v2 + React (GPL-3.0).
 
           ### Highlights
+          - **Windows In-App Self-Updater (SHA-256 Verified)**: Portable and writable user installs can download updates, verify the release PE header + FIPS 180-4 SHA-256 checksum, atomically swap the executable with rollback protection, and restart automatically with live progress in the TopBar and Settings
+          - **Redesigned Desktop Shell**: Docked full-width PlayerBar, dense 4-row Quick picks, borderless editorial cards, dedicated 3-tab Settings modal, slimmed Sound drawer, and emoji-free YouTube Music shelf headings
+          - **Social & Sharing**: **Shareable PNG Cards** (Lyrics, Track, and 7d / 30d / All-Time Recap in 1:1 Square and 9:16 Story), **ListenBrainz v1** scrobbling + live **Friends Activity** feed, and upgraded **Discord Rich Presence** (`status_display_type` Artist/Track/App, paused state, and listen button)
           - **480p / 720p / 1080p Official Music Video Mode** with automatic Art Track → Official MV matching, SponsorBlock intro/skit timeline alignment, manual `Sync` offset nudge, proportional drift lock, and Theater mode
-          - **30Hz High-Precision Word-Synced Lyrics + Offline Romanization** (`BetterLyrics`, `LRCLIB`, `YouTube Music`) with offline Korean Hangul & Japanese Kana romanization (`Rom` toggle)
-          - **Floating Mini Player** (always-on-top compact widget with live synced lyrics, `Ctrl+Alt+M`)
-          - **Audio Studio**: 10-band graphic EQ, crossfade, playback speed with pitch preservation, loudness normalization, **Sleep Timer** (with smooth 8s fade-out), and **OS Audio Output Device Picker**
-          - **Desktop Integrations**: Local YouTube Music Account & Sync (Windows DPAPI, no server), **Discord Rich Presence** (local IPC), **SponsorBlock** (`music_offtopic`), **Global Media Hotkeys** (`Ctrl+Alt+Space/Left/Right/L/M`), Drag-and-Drop Queue & Local Playlists, and Update Checker
+          - **30Hz Word-Synced Lyrics & Floating Mini Player**: `BetterLyrics`, `LRCLIB`, and `YouTube Music` with offline Hangul/Kana romanization (`Rom` toggle), plus fixed Windows WebView2 Floating Mini Player (`Ctrl+Alt+M`)
+          - **Audio Studio & Local Integrations**: 10-band graphic EQ, crossfade, playback speed with pitch preservation, loudness normalization, Sleep Timer, OS Audio Output Device Picker, local DPAPI YouTube Music Account Sync, and Global Media Hotkeys (`Ctrl+Alt+Space/Left/Right/L/M`)
 
           ### Downloads
           - **Windows (x64)**: NSIS `.exe` installer, `.msi` installer, or standalone `velune-desktop-windows-x64-portable.zip` / `.exe` (+ `.sha256.txt`)

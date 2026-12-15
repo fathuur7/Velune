@@ -280,7 +280,7 @@ export function SettingsModal({
 
           <div className="px-2.5 pt-3 border-t border-white/[0.05] flex items-center justify-between text-[11px] text-[#6e6b66]">
             <span>Velune Desktop</span>
-            <span className="font-mono-num">v0.2.0</span>
+            <span className="font-mono-num">v0.2.1</span>
           </div>
         </aside>
 
