@@ -216,8 +216,13 @@ pub fn parse_sha256_manifest(manifest: &str, asset_name: &str) -> Option<String>
             continue;
         }
         let mut parts = line.split_whitespace();
-        let hash = parts.next()?;
-        let name = parts.next()?.trim_start_matches('*');
+        let Some(hash) = parts.next() else {
+            continue;
+        };
+        let Some(raw_name) = parts.next() else {
+            continue;
+        };
+        let name = raw_name.trim_start_matches('*');
         if name.eq_ignore_ascii_case(asset_name)
             && hash.len() == 64
             && hash.bytes().all(|b| b.is_ascii_hexdigit())
@@ -239,10 +244,10 @@ pub fn validate_pe_executable(header_bytes: &[u8]) -> Result<(), String> {
         header_bytes[0x3e],
         header_bytes[0x3f],
     ]) as usize;
-    if pe_offset < 0x40 || pe_offset > 4096 {
+    if pe_offset < 0x40 || pe_offset > 4092 {
         return Err("Downloaded executable has an implausible PE header offset".to_string());
     }
-    if header_bytes.len() >= pe_offset + 4 && &header_bytes[pe_offset..pe_offset + 4] != b"PE\0\0" {
+    if header_bytes.len() < pe_offset + 4 || &header_bytes[pe_offset..pe_offset + 4] != b"PE\0\0" {
         return Err("Downloaded file failed PE signature validation".to_string());
     }
     Ok(())
@@ -292,9 +297,24 @@ pub fn cleanup_stale_update_files() {
     for suffix in [".old", ".new"] {
         let candidate = append_suffix(&exe, suffix);
         if candidate.exists() {
-            match std::fs::remove_file(&candidate) {
-                Ok(_) => info!("Cleaned up previous update artifact {}", candidate.display()),
-                Err(err) => warn!("Could not remove {}: {err}", candidate.display()),
+            let mut last_err = None;
+            for attempt in 0..3 {
+                match std::fs::remove_file(&candidate) {
+                    Ok(_) => {
+                        info!("Cleaned up previous update artifact {}", candidate.display());
+                        last_err = None;
+                        break;
+                    }
+                    Err(err) => {
+                        last_err = Some(err);
+                        if attempt < 2 {
+                            std::thread::sleep(Duration::from_millis(150));
+                        }
+                    }
+                }
+            }
+            if let Some(err) = last_err {
+                warn!("Could not remove {}: {err}", candidate.display());
             }
         }
     }
@@ -650,7 +670,8 @@ mod tests {
 
     #[test]
     fn parses_release_sha256_manifest_and_rejects_bad_lines() {
-        let manifest = "7D7F4EA33A09843553AFFF20790C36F4B6512913C187B895F23FE7B774F266A0  velune-desktop-windows-x64-portable.exe\r\n\
+        let manifest = "malformed-single-column-line\r\n\
+                        7D7F4EA33A09843553AFFF20790C36F4B6512913C187B895F23FE7B774F266A0  velune-desktop-windows-x64-portable.exe\r\n\
                         AABBCCDD00112233445566778899AABBCCDD00112233445566778899AABBCCDD  velune-desktop-windows-x64-portable.zip\r\n";
         let got = parse_sha256_manifest(manifest, PORTABLE_EXE_ASSET).unwrap();
         assert_eq!(
@@ -668,6 +689,12 @@ mod tests {
         fake_pe[0x3c..0x40].copy_from_slice(&(0x80u32).to_le_bytes());
         fake_pe[0x80..0x84].copy_from_slice(b"PE\0\0");
         assert!(validate_pe_executable(&fake_pe).is_ok());
+
+        let mut truncated_pe = vec![0u8; 0x80];
+        truncated_pe[0..2].copy_from_slice(b"MZ");
+        truncated_pe[0x3c..0x40].copy_from_slice(&(0x100u32).to_le_bytes());
+        assert!(validate_pe_executable(&truncated_pe).is_err());
+
         assert!(validate_pe_executable(b"<html>404 Not Found</html>").is_err());
 
         let (dl, chk) = build_release_asset_urls("v0.2.1").unwrap();
