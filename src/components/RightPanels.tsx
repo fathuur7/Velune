@@ -33,6 +33,8 @@ export function QueuePanel({
   queueIndex,
   isPlaying,
   radioLoading,
+  autoplayEnabled,
+  onToggleAutoplay,
   onClose,
   onSelectIndex,
   onMoveItem,
@@ -44,6 +46,8 @@ export function QueuePanel({
   queueIndex: number;
   isPlaying: boolean;
   radioLoading: boolean;
+  autoplayEnabled: boolean;
+  onToggleAutoplay: (enabled: boolean) => void;
   onClose: () => void;
   onSelectIndex: (idx: number) => void;
   onMoveItem: (from: number, to: number) => void;
@@ -104,6 +108,20 @@ export function QueuePanel({
         </div>
       </div>
 
+      <div className="px-5 py-3 border-b border-white/[0.05] bg-white/[0.02] flex items-center justify-between gap-3 shrink-0">
+        <div className="min-w-0">
+          <div className="text-[12.5px] font-medium text-[#f5f5f4]">Autoplay</div>
+          <div className="text-[11px] text-[#8a8782] truncate">
+            Keep playing similar songs from YouTube Music
+          </div>
+        </div>
+        <ToggleSwitch
+          checked={autoplayEnabled}
+          label="Autoplay similar songs"
+          onChange={onToggleAutoplay}
+        />
+      </div>
+
       <div className="flex-1 overflow-y-auto px-3 pt-4 pb-6 space-y-5">
         {current && (
           <div className="space-y-1.5">
@@ -130,8 +148,13 @@ export function QueuePanel({
         )}
 
         <div className="space-y-1">
-          <div className="px-2.5 text-xs font-medium text-[#8a8782] font-num">
-            Next ({upcoming.length})
+          <div className="px-2.5 flex items-center justify-between text-xs font-medium text-[#8a8782] font-num">
+            <span>Next ({upcoming.length})</span>
+            {radioLoading && (
+              <span className="text-[11px] text-[var(--accent)] animate-pulse">
+                Loading radio…
+              </span>
+            )}
           </div>
           {upcoming.length === 0 ? (
             <p className="px-3 py-8 text-xs text-[#8a8782] text-center leading-relaxed">

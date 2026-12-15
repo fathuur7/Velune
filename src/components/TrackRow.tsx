@@ -1,4 +1,5 @@
-import { memo, useState, useRef, useEffect } from "react";
+import { memo, useState, useRef, useEffect, useCallback } from "react";
+import { createPortal } from "react-dom";
 import {
   Play,
   Download,
@@ -7,6 +8,7 @@ import {
   ListPlus,
   ListEnd,
   Plus,
+  Radio,
   Trash2,
   Loader2,
 } from "lucide-react";
@@ -29,6 +31,7 @@ interface TrackRowProps {
   onDownload: (track: Track) => void;
   onPlayNext: (track: Track) => void;
   onAddToQueue: (track: Track) => void;
+  onStartRadio?: (track: Track) => void;
   onAddToPlaylist: (playlistId: string, track: Track) => void;
   onOpenArtist?: (browseId: string) => void;
   onOpenAlbum?: (browseId: string) => void;
@@ -51,6 +54,7 @@ export const TrackRow = memo(function TrackRow({
   onDownload,
   onPlayNext,
   onAddToQueue,
+  onStartRadio,
   onAddToPlaylist,
   onOpenArtist,
   onOpenAlbum,
@@ -59,19 +63,82 @@ export const TrackRow = memo(function TrackRow({
 }: TrackRowProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [playlistMenuOpen, setPlaylistMenuOpen] = useState(false);
+  const [menuPos, setMenuPos] = useState<{
+    top?: number;
+    bottom?: number;
+    left: number;
+    originClass: string;
+  } | null>(null);
+  const moreBtnRef = useRef<HTMLButtonElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
+
+  const closeMenu = useCallback(() => {
+    setMenuOpen(false);
+    setPlaylistMenuOpen(false);
+  }, []);
+
+  const toggleMenu = () => {
+    if (menuOpen) {
+      closeMenu();
+      return;
+    }
+    const rect = moreBtnRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    const menuWidth = 200;
+    const approxHeight = 260;
+    const left = Math.max(12, Math.min(window.innerWidth - menuWidth - 12, rect.right - menuWidth));
+    const openUpward = rect.bottom + approxHeight > window.innerHeight - 16;
+    setMenuPos(
+      openUpward
+        ? {
+            bottom: window.innerHeight - rect.top + 6,
+            left,
+            originClass: "origin-bottom-right",
+          }
+        : {
+            top: rect.bottom + 6,
+            left,
+            originClass: "origin-top-right",
+          }
+    );
+    setMenuOpen(true);
+    setPlaylistMenuOpen(false);
+  };
 
   useEffect(() => {
     if (!menuOpen) return;
     const handleOutside = (e: MouseEvent) => {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
-        setMenuOpen(false);
-        setPlaylistMenuOpen(false);
+      const target = e.target as Node;
+      if (
+        menuRef.current &&
+        !menuRef.current.contains(target) &&
+        moreBtnRef.current &&
+        !moreBtnRef.current.contains(target)
+      ) {
+        closeMenu();
       }
     };
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") closeMenu();
+    };
+    const handleResize = () => closeMenu();
+    const handleScroll = (e: Event) => {
+      if (menuRef.current && e.target instanceof Node && menuRef.current.contains(e.target)) {
+        return;
+      }
+      closeMenu();
+    };
     document.addEventListener("mousedown", handleOutside);
-    return () => document.removeEventListener("mousedown", handleOutside);
-  }, [menuOpen]);
+    document.addEventListener("keydown", handleKey);
+    window.addEventListener("resize", handleResize);
+    window.addEventListener("scroll", handleScroll, true);
+    return () => {
+      document.removeEventListener("mousedown", handleOutside);
+      document.removeEventListener("keydown", handleKey);
+      window.removeEventListener("resize", handleResize);
+      window.removeEventListener("scroll", handleScroll, true);
+    };
+  }, [menuOpen, closeMenu]);
 
   return (
     <div
@@ -233,100 +300,125 @@ export const TrackRow = memo(function TrackRow({
           {formatDuration(track.durationSeconds)}
         </span>
 
-        {/* Origin-aware overflow menu */}
-        <div className="relative" ref={menuRef}>
+        {/* Portal overflow menu so content-visibility stacking contexts never clip or block clicks */}
+        <div className="relative">
           <button
+            ref={moreBtnRef}
             type="button"
-            onClick={() => {
-              setMenuOpen((v) => !v);
-              setPlaylistMenuOpen(false);
+            onClick={(e) => {
+              e.stopPropagation();
+              toggleMenu();
             }}
             className="pressable p-1.5 rounded-full text-[#63615c] hover:text-[#f5f5f4] hover:bg-white/[0.06]"
             title="More"
+            aria-expanded={menuOpen}
           >
             <MoreVertical className="w-4 h-4" />
           </button>
 
-          {menuOpen && (
-            <div className="popover-enter origin-top-right absolute right-0 top-9 z-40 w-48 rounded-2xl bg-[#1b1b1a] border border-white/[0.08] shadow-[0_18px_48px_rgba(0,0,0,0.75)] py-1.5 text-[12.5px]">
-              <button
-                type="button"
-                onClick={() => {
-                  onPlayNext(track);
-                  setMenuOpen(false);
+          {menuOpen &&
+            menuPos &&
+            createPortal(
+              <div
+                ref={menuRef}
+                className={`popover-enter ${menuPos.originClass} fixed z-50 w-[200px] rounded-2xl bg-[#1b1b1a] border border-white/[0.08] shadow-[0_18px_48px_rgba(0,0,0,0.75)] py-1.5 text-[12.5px]`}
+                style={{
+                  left: `${menuPos.left}px`,
+                  top: menuPos.top !== undefined ? `${menuPos.top}px` : undefined,
+                  bottom: menuPos.bottom !== undefined ? `${menuPos.bottom}px` : undefined,
                 }}
-                className="w-full px-3.5 py-2 flex items-center gap-2.5 text-left hover:bg-white/[0.07] text-[#f5f5f4]"
               >
-                <ListPlus className="w-4 h-4 text-[#9b9994]" />
-                Play next
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  onAddToQueue(track);
-                  setMenuOpen(false);
-                }}
-                className="w-full px-3.5 py-2 flex items-center gap-2.5 text-left hover:bg-white/[0.07] text-[#f5f5f4]"
-              >
-                <ListEnd className="w-4 h-4 text-[#9b9994]" />
-                Add to queue
-              </button>
-
-              <div className="border-t border-white/[0.06] my-1" />
-
-              <button
-                type="button"
-                onClick={() => setPlaylistMenuOpen((v) => !v)}
-                className="w-full px-3.5 py-2 flex items-center justify-between text-left hover:bg-white/[0.07] text-[#f5f5f4]"
-              >
-                <span className="flex items-center gap-2.5">
-                  <Plus className="w-4 h-4 text-[#9b9994]" />
-                  Add to playlist
-                </span>
-                <span className="text-[#63615c]">{playlistMenuOpen ? "▾" : "▸"}</span>
-              </button>
-
-              {playlistMenuOpen && (
-                <div className="max-h-36 overflow-y-auto bg-black/25 py-1">
-                  {localPlaylists.length === 0 ? (
-                    <div className="px-4 py-1.5 text-[#63615c]">No playlists</div>
-                  ) : (
-                    localPlaylists.map((pl) => (
-                      <button
-                        key={pl.id}
-                        type="button"
-                        onClick={() => {
-                          onAddToPlaylist(pl.id, track);
-                          setMenuOpen(false);
-                          setPlaylistMenuOpen(false);
-                        }}
-                        className="w-full px-5 py-1.5 text-left truncate hover:bg-white/[0.07] text-[#f5f5f4]"
-                      >
-                        {pl.name}
-                      </button>
-                    ))
-                  )}
-                </div>
-              )}
-
-              {onRemoveAction && (
-                <>
-                  <div className="border-t border-white/[0.06] my-1" />
+                {onStartRadio && (
                   <button
                     type="button"
                     onClick={() => {
-                      onRemoveAction();
-                      setMenuOpen(false);
+                      onStartRadio(track);
+                      closeMenu();
                     }}
-                    className="w-full px-3.5 py-2 flex items-center gap-2.5 text-left hover:bg-white/[0.07] text-[#e98c8c]"
+                    className="w-full px-3.5 py-2 flex items-center gap-2.5 text-left hover:bg-white/[0.07] text-[#f5f5f4]"
                   >
-                    <Trash2 className="w-4 h-4" />
-                    {removeLabel}
+                    <Radio className="w-4 h-4 text-[#9b9994]" />
+                    Start radio
                   </button>
-                </>
-              )}
-            </div>
-          )}
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    onPlayNext(track);
+                    closeMenu();
+                  }}
+                  className="w-full px-3.5 py-2 flex items-center gap-2.5 text-left hover:bg-white/[0.07] text-[#f5f5f4]"
+                >
+                  <ListPlus className="w-4 h-4 text-[#9b9994]" />
+                  Play next
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onAddToQueue(track);
+                    closeMenu();
+                  }}
+                  className="w-full px-3.5 py-2 flex items-center gap-2.5 text-left hover:bg-white/[0.07] text-[#f5f5f4]"
+                >
+                  <ListEnd className="w-4 h-4 text-[#9b9994]" />
+                  Add to queue
+                </button>
+
+                <div className="border-t border-white/[0.06] my-1" />
+
+                <button
+                  type="button"
+                  onClick={() => setPlaylistMenuOpen((v) => !v)}
+                  className="w-full px-3.5 py-2 flex items-center justify-between text-left hover:bg-white/[0.07] text-[#f5f5f4]"
+                >
+                  <span className="flex items-center gap-2.5">
+                    <Plus className="w-4 h-4 text-[#9b9994]" />
+                    Add to playlist
+                  </span>
+                  <span className="text-[#63615c]">{playlistMenuOpen ? "▾" : "▸"}</span>
+                </button>
+
+                {playlistMenuOpen && (
+                  <div className="max-h-36 overflow-y-auto bg-black/25 py-1">
+                    {localPlaylists.length === 0 ? (
+                      <div className="px-4 py-1.5 text-[#63615c]">No playlists</div>
+                    ) : (
+                      localPlaylists.map((pl) => (
+                        <button
+                          key={pl.id}
+                          type="button"
+                          onClick={() => {
+                            onAddToPlaylist(pl.id, track);
+                            closeMenu();
+                          }}
+                          className="w-full px-5 py-1.5 text-left truncate hover:bg-white/[0.07] text-[#f5f5f4]"
+                        >
+                          {pl.name}
+                        </button>
+                      ))
+                    )}
+                  </div>
+                )}
+
+                {onRemoveAction && (
+                  <>
+                    <div className="border-t border-white/[0.06] my-1" />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onRemoveAction();
+                        closeMenu();
+                      }}
+                      className="w-full px-3.5 py-2 flex items-center gap-2.5 text-left hover:bg-white/[0.07] text-[#e98c8c]"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                      {removeLabel}
+                    </button>
+                  </>
+                )}
+              </div>,
+              document.body
+            )}
         </div>
       </div>
     </div>

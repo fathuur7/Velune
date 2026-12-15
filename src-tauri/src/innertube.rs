@@ -785,66 +785,44 @@ impl InnerTubeClient {
         video_id: &str,
         playlist_id: Option<&str>,
     ) -> Result<UpNextData, InnerTubeError> {
-        let mut body = json!({
+        let primary_pid = playlist_id
+            .map(str::to_string)
+            .unwrap_or_else(|| format!("RDAMVM{video_id}"));
+
+        let body = json!({
             "videoId": video_id,
             "isAudioOnly": true,
             "enablePersistentPlaylistPanel": true,
-            "tunerSettingValue": "AUTOMIX_SETTING_NORMAL"
+            "tunerSettingValue": "AUTOMIX_SETTING_NORMAL",
+            "playlistId": primary_pid,
         });
-        if let Some(pid) = playlist_id {
-            body["playlistId"] = json!(pid);
-        } else {
-            body["playlistId"] = json!(format!("RDAMVM{video_id}"));
-        }
 
         let val = self.post_web_remix("next", body).await?;
+        let mut data = parse_up_next_response(&val);
 
-        let mut tracks = Vec::new();
-        let mut lyrics_browse_id = None;
-
-        let tabs = val
-            .pointer("/contents/singleColumnMusicWatchNextResultsRenderer/tabbedRenderer/watchNextTabbedResultsRenderer/tabs")
-            .and_then(|v| v.as_array());
-
-        if let Some(tabs) = tabs {
-            for tab in tabs {
-                if let Some(renderer) = tab.get("tabRenderer") {
-                    let title = renderer
-                        .get("title")
-                        .and_then(|t| t.as_str())
-                        .unwrap_or_default();
-                    if title.eq_ignore_ascii_case("Lyrics") {
-                        lyrics_browse_id = renderer
-                            .pointer("/endpoint/browseEndpoint/browseId")
-                            .and_then(|v| v.as_str())
-                            .map(|s| s.to_string());
-                    }
-
-                    let queue_contents = renderer
-                        .pointer("/content/musicQueueRenderer/content/playlistPanelRenderer/contents")
-                        .and_then(|v| v.as_array());
-                    if let Some(entries) = queue_contents {
-                        for entry in entries {
-                            let panel = entry
-                                .get("playlistPanelVideoRenderer")
-                                .or_else(|| {
-                                    entry.pointer("/playlistPanelVideoWrapperRenderer/primaryRenderer/playlistPanelVideoRenderer")
-                                });
-                            if let Some(p) = panel {
-                                if let Some(track) = parse_playlist_panel_video(p) {
-                                    tracks.push(track);
-                                }
-                            }
-                        }
-                    }
+        // Some Official Music Videos return no extra tracks under RDAMVM; fall back to YouTube's
+        // general RD mix so radio & autoplay still populate smoothly.
+        let has_recommendations = data.tracks.iter().any(|t| t.video_id != video_id);
+        if playlist_id.is_none() && !has_recommendations {
+            let fallback_body = json!({
+                "videoId": video_id,
+                "isAudioOnly": false,
+                "enablePersistentPlaylistPanel": true,
+                "tunerSettingValue": "AUTOMIX_SETTING_NORMAL",
+                "playlistId": format!("RD{video_id}"),
+            });
+            if let Ok(fallback_val) = self.post_web_remix("next", fallback_body).await {
+                let fallback = parse_up_next_response(&fallback_val);
+                if fallback.tracks.iter().any(|t| t.video_id != video_id) {
+                    data.tracks = fallback.tracks;
+                }
+                if data.lyrics_browse_id.is_none() {
+                    data.lyrics_browse_id = fallback.lyrics_browse_id;
                 }
             }
         }
 
-        Ok(UpNextData {
-            tracks,
-            lyrics_browse_id,
-        })
+        Ok(data)
     }
 
     pub async fn get_yt_lyrics(&self, lyrics_browse_id: &str) -> Result<Option<String>, InnerTubeError> {
@@ -2203,6 +2181,62 @@ fn parse_two_row_item(mtrir: &Value) -> Option<BrowseItem> {
     }
 }
 
+fn parse_up_next_response(val: &Value) -> UpNextData {
+    let mut tracks = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    let mut lyrics_browse_id = None;
+
+    let tabs = val
+        .pointer("/contents/singleColumnMusicWatchNextResultsRenderer/tabbedRenderer/watchNextTabbedResultsRenderer/tabs")
+        .and_then(|v| v.as_array());
+
+    if let Some(tabs) = tabs {
+        for tab in tabs {
+            if let Some(renderer) = tab.get("tabRenderer") {
+                let title = renderer
+                    .get("title")
+                    .and_then(|t| t.as_str())
+                    .unwrap_or_default();
+                let browse_id = renderer
+                    .pointer("/endpoint/browseEndpoint/browseId")
+                    .and_then(|v| v.as_str());
+                if title.eq_ignore_ascii_case("Lyrics")
+                    || browse_id.map(|id| id.starts_with("MPLYt")).unwrap_or(false)
+                {
+                    if let Some(id) = browse_id {
+                        lyrics_browse_id = Some(id.to_string());
+                    }
+                }
+
+                let queue_contents = renderer
+                    .pointer("/content/musicQueueRenderer/content/playlistPanelRenderer/contents")
+                    .and_then(|v| v.as_array());
+                if let Some(entries) = queue_contents {
+                    for entry in entries {
+                        let panel = entry
+                            .get("playlistPanelVideoRenderer")
+                            .or_else(|| {
+                                entry.pointer("/playlistPanelVideoWrapperRenderer/primaryRenderer/playlistPanelVideoRenderer")
+                            });
+                        if let Some(p) = panel {
+                            if let Some(track) = parse_playlist_panel_video(p) {
+                                if seen.insert(track.video_id.clone()) {
+                                    tracks.push(track);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    UpNextData {
+        tracks,
+        lyrics_browse_id,
+    }
+}
+
 fn parse_playlist_panel_video(panel: &Value) -> Option<Track> {
     let video_id = panel.get("videoId").and_then(|v| v.as_str())?;
     let title = panel.get("title").map(runs_to_string).filter(|s| !s.is_empty())?;
@@ -2724,5 +2758,77 @@ mod tests {
         assert_eq!(prof.email.as_deref(), Some("fathur@example.com"));
         assert_eq!(prof.channel_id.as_deref(), Some("UCxyz123456789"));
         assert!(prof.avatar_url.unwrap().starts_with("https://yt3.googleusercontent.com/"));
+    }
+
+    #[test]
+    fn parses_up_next_queue_deduplicated_and_lyrics_browse_id() {
+        let sample = json!({
+            "contents": {
+                "singleColumnMusicWatchNextResultsRenderer": {
+                    "tabbedRenderer": {
+                        "watchNextTabbedResultsRenderer": {
+                            "tabs": [
+                                {
+                                    "tabRenderer": {
+                                        "title": "Up next",
+                                        "content": {
+                                            "musicQueueRenderer": {
+                                                "content": {
+                                                    "playlistPanelRenderer": {
+                                                        "contents": [
+                                                            {
+                                                                "playlistPanelVideoRenderer": {
+                                                                    "videoId": "seed01",
+                                                                    "title": { "runs": [{ "text": "Bintang Yang Sempurna" }] },
+                                                                    "shortBylineText": { "runs": [{ "text": "Artist A" }] },
+                                                                    "lengthText": { "runs": [{ "text": "4:02" }] }
+                                                                }
+                                                            },
+                                                            {
+                                                                "playlistPanelVideoWrapperRenderer": {
+                                                                    "primaryRenderer": {
+                                                                        "playlistPanelVideoRenderer": {
+                                                                            "videoId": "rec02",
+                                                                            "title": { "runs": [{ "text": "Recommended Track" }] },
+                                                                            "shortBylineText": { "runs": [{ "text": "Artist B" }] },
+                                                                            "lengthText": { "runs": [{ "text": "3:30" }] }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            },
+                                                            {
+                                                                "playlistPanelVideoRenderer": {
+                                                                    "videoId": "rec02",
+                                                                    "title": { "runs": [{ "text": "Duplicate Recommended Track" }] },
+                                                                    "shortBylineText": { "runs": [{ "text": "Artist B" }] }
+                                                                }
+                                                            }
+                                                        ]
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                },
+                                {
+                                    "tabRenderer": {
+                                        "title": "Lirik",
+                                        "endpoint": {
+                                            "browseEndpoint": { "browseId": "MPLYt_123456" }
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                }
+            }
+        });
+
+        let up = parse_up_next_response(&sample);
+        assert_eq!(up.tracks.len(), 2);
+        assert_eq!(up.tracks[0].video_id, "seed01");
+        assert_eq!(up.tracks[1].video_id, "rec02");
+        assert_eq!(up.lyrics_browse_id.as_deref(), Some("MPLYt_123456"));
     }
 }

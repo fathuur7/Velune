@@ -352,6 +352,8 @@ pub struct AppSettings {
     pub audio_output_device_id: String,
     #[serde(default = "default_video_quality")]
     pub video_quality: u32,
+    #[serde(default = "default_true")]
+    pub autoplay_enabled: bool,
 }
 
 impl Default for AppSettings {
@@ -385,6 +387,7 @@ impl Default for AppSettings {
             check_updates: true,
             audio_output_device_id: String::new(),
             video_quality: 1080,
+            autoplay_enabled: true,
         }
     }
 }

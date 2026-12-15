@@ -14,6 +14,7 @@ import {
   Pause,
   Play,
   Plus,
+  Radio,
   RefreshCw,
   Search as SearchIcon,
   User,
@@ -46,6 +47,7 @@ export interface TrackActionProps {
   onDownload: (track: Track) => void;
   onPlayNext: (track: Track) => void;
   onAddToQueue: (track: Track) => void;
+  onStartRadio: (track: Track) => void;
   onAddToPlaylist: (playlistId: string, track: Track) => void;
   onOpenAlbum: (browseId: string) => void;
   onOpenArtist: (browseId: string) => void;
@@ -230,7 +232,7 @@ function ListenAgainRow({
               type="button"
               onClick={() => {
                 if (isCurrent) onTogglePlay();
-                else actions.onPlayTrack(track, tracks);
+                else actions.onPlayTrack(track);
               }}
               className="pressable group w-[136px] shrink-0 text-left rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/60"
             >
@@ -303,12 +305,10 @@ function ListenAgainRow({
 /** Compact YouTube Music Desktop Quick Pick track row with portal overflow menu */
 const QuickPickRow = memo(function QuickPickRow({
   track,
-  contextTracks,
   actions,
   onTogglePlay,
 }: {
   track: Track;
-  contextTracks: Track[];
   actions: TrackActionProps;
   onTogglePlay?: () => void;
 }) {
@@ -405,7 +405,7 @@ const QuickPickRow = memo(function QuickPickRow({
     if (isCurrent && onTogglePlay) {
       onTogglePlay();
     } else {
-      actions.onPlayTrack(track, contextTracks);
+      actions.onPlayTrack(track);
     }
   };
 
@@ -617,6 +617,18 @@ const QuickPickRow = memo(function QuickPickRow({
             <button
               type="button"
               onClick={() => {
+                actions.onStartRadio(track);
+                closeMenu();
+              }}
+              className="w-full px-3.5 py-2 flex items-center gap-2.5 text-left hover:bg-white/[0.07] text-[#f5f5f4]"
+            >
+              <Radio className="w-4 h-4 text-[#94918b]" />
+              Start radio
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
                 actions.onPlayNext(track);
                 closeMenu();
               }}
@@ -808,7 +820,6 @@ function QuickPicksShelf({
           <QuickPickRow
             key={`${track.videoId}-${idx}`}
             track={track}
-            contextTracks={songs}
             actions={actions}
             onTogglePlay={onTogglePlay}
           />
@@ -894,11 +905,12 @@ function ShelfView({
                 isPinned={actions.pinnedIds.has(item.track.videoId)}
                 isDownloading={actions.downloadingIds.has(item.track.videoId)}
                 localPlaylists={actions.localPlaylists}
-                onPlay={(t) => actions.onPlayTrack(t, songsOnly)}
+                onPlay={(t) => actions.onPlayTrack(t)}
                 onToggleLike={actions.onToggleLike}
                 onDownload={actions.onDownload}
                 onPlayNext={actions.onPlayNext}
                 onAddToQueue={actions.onAddToQueue}
+                onStartRadio={actions.onStartRadio}
                 onAddToPlaylist={actions.onAddToPlaylist}
                 onOpenArtist={actions.onOpenArtist}
                 onOpenAlbum={actions.onOpenAlbum}
@@ -949,9 +961,7 @@ function ShelfView({
           <MediaCard
             key={`${item.kind}-${idx}`}
             item={item}
-            onPlayTrack={(t) =>
-              actions.onPlayTrack(t, songsOnly.length > 0 ? songsOnly : undefined)
-            }
+            onPlayTrack={(t) => actions.onPlayTrack(t)}
             onOpenAlbum={actions.onOpenAlbum}
             onOpenArtist={actions.onOpenArtist}
             onOpenPlaylist={actions.onOpenPlaylist}

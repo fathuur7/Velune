@@ -244,6 +244,7 @@ export function LibraryView({
                         onDownload={actions.onDownload}
                         onPlayNext={actions.onPlayNext}
                         onAddToQueue={actions.onAddToQueue}
+                        onStartRadio={actions.onStartRadio}
                         onAddToPlaylist={actions.onAddToPlaylist}
                         onOpenArtist={actions.onOpenArtist}
                         onOpenAlbum={actions.onOpenAlbum}
@@ -304,6 +305,7 @@ export function LibraryView({
                     onDownload={actions.onDownload}
                     onPlayNext={actions.onPlayNext}
                     onAddToQueue={actions.onAddToQueue}
+                    onStartRadio={actions.onStartRadio}
                     onAddToPlaylist={actions.onAddToPlaylist}
                     onOpenArtist={actions.onOpenArtist}
                     onOpenAlbum={actions.onOpenAlbum}
@@ -408,6 +410,7 @@ export function LibraryView({
                     onDownload={actions.onDownload}
                     onPlayNext={actions.onPlayNext}
                     onAddToQueue={actions.onAddToQueue}
+                    onStartRadio={actions.onStartRadio}
                     onAddToPlaylist={actions.onAddToPlaylist}
                     onOpenArtist={actions.onOpenArtist}
                     onOpenAlbum={actions.onOpenAlbum}
@@ -602,6 +605,7 @@ export function LibraryView({
                 onDownload={actions.onDownload}
                 onPlayNext={actions.onPlayNext}
                 onAddToQueue={actions.onAddToQueue}
+                onStartRadio={actions.onStartRadio}
                 onAddToPlaylist={actions.onAddToPlaylist}
                 onOpenArtist={actions.onOpenArtist}
                 onOpenAlbum={actions.onOpenAlbum}

@@ -249,6 +249,7 @@ export interface AppSettings {
   checkUpdates: boolean;
   audioOutputDeviceId: string;
   videoQuality: 480 | 720 | 1080;
+  autoplayEnabled: boolean;
 }
 
 export interface SponsorSegment {
@@ -416,4 +417,5 @@ export const DEFAULT_SETTINGS: AppSettings = {
   checkUpdates: true,
   audioOutputDeviceId: "",
   videoQuality: 1080,
+  autoplayEnabled: true,
 };

@@ -160,6 +160,10 @@ export default function App() {
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const engineRef = useRef<DualDeckAudioEngine | null>(null);
   const playRequestSeq = useRef(0);
+  const radioRequestSeqRef = useRef(0);
+  const radioInFlightRef = useRef(false);
+  const lastAutoplaySeedRef = useRef<string | null>(null);
+  const playedSessionIdsRef = useRef<Set<string>>(new Set());
   const settingsSaveTimer = useRef<number | null>(null);
   const queueSaveTimer = useRef<number | null>(null);
   const lastQueuePosSavedRef = useRef(0);
@@ -458,6 +462,11 @@ export default function App() {
   const startPlayingTrack = useCallback(
     async (track: Track, useCrossfade: boolean, initialSeekSeconds = 0) => {
       const seq = ++playRequestSeq.current;
+      playedSessionIdsRef.current.add(track.videoId);
+      if (playedSessionIdsRef.current.size > 150) {
+        const oldest = playedSessionIdsRef.current.values().next().value;
+        if (oldest) playedSessionIdsRef.current.delete(oldest);
+      }
       setIsBuffering(true);
       currentTimeRef.current = initialSeekSeconds;
       engineRef.current?.setSeedTime(initialSeekSeconds, track.durationSeconds ?? 0);
@@ -543,6 +552,58 @@ export default function App() {
     await engine.togglePlayPause();
   }, [startPlayingTrack]);
 
+  const populateRadio = useCallback(async (seedTrack: Track): Promise<Track[]> => {
+    const seq = radioRequestSeqRef.current;
+    radioInFlightRef.current = true;
+    setRadioLoading(true);
+    try {
+      const upNext = await api.getUpNext(seedTrack.videoId);
+      if (seq !== radioRequestSeqRef.current) {
+        return [];
+      }
+
+      const activeTrack = queueRef.current[queueIndexRef.current];
+      if (upNext.lyricsBrowseId && activeTrack?.videoId === seedTrack.videoId) {
+        setLyricsBrowseId(upNext.lyricsBrowseId);
+      }
+
+      const extras = upNext.tracks.filter((t) => t.videoId !== seedTrack.videoId);
+      if (extras.length === 0) {
+        lastAutoplaySeedRef.current = seedTrack.videoId;
+        return [];
+      }
+
+      const existingIds = new Set(queueRef.current.map((t) => t.videoId));
+      let unique = extras.filter(
+        (t) => !existingIds.has(t.videoId) && !playedSessionIdsRef.current.has(t.videoId)
+      );
+      if (unique.length === 0) {
+        unique = extras.filter((t) => !existingIds.has(t.videoId));
+      }
+
+      if (unique.length > 0) {
+        setQueue((prev) => {
+          const prevIds = new Set(prev.map((t) => t.videoId));
+          const safe = unique.filter((t) => !prevIds.has(t.videoId));
+          return safe.length > 0 ? [...prev, ...safe] : prev;
+        });
+        lastAutoplaySeedRef.current = null;
+        return unique;
+      }
+
+      lastAutoplaySeedRef.current = seedTrack.videoId;
+      return [];
+    } catch {
+      lastAutoplaySeedRef.current = seedTrack.videoId;
+      return [];
+    } finally {
+      if (seq === radioRequestSeqRef.current) {
+        radioInFlightRef.current = false;
+        setRadioLoading(false);
+      }
+    }
+  }, []);
+
   const handleNext = useCallback(
     async (viaCrossfade: boolean) => {
       const q = queueRef.current;
@@ -569,11 +630,20 @@ export default function App() {
       if (nextIdx >= 0) {
         setQueueIndex(nextIdx);
         await startPlayingTrack(q[nextIdx], viaCrossfade);
+      } else if (repeatRef.current === "off" && settingsRef.current.autoplayEnabled) {
+        lastAutoplaySeedRef.current = null;
+        const appended = await populateRadio(q[idx]);
+        if (appended.length > 0) {
+          setQueueIndex(idx + 1);
+          await startPlayingTrack(appended[0], viaCrossfade);
+        } else {
+          setIsPlaying(false);
+        }
       } else {
         setIsPlaying(false);
       }
     },
-    [startPlayingTrack]
+    [startPlayingTrack, populateRadio]
   );
 
   const handlePrev = useCallback(async () => {
@@ -1460,51 +1530,70 @@ export default function App() {
     void api.setTrayTooltip(label).catch(() => {});
   }, [currentTrack?.videoId, isPlaying]);
 
-  const populateRadio = useCallback(async (seedTrack: Track) => {
-    setRadioLoading(true);
-    try {
-      const upNext = await api.getUpNext(seedTrack.videoId);
-      if (upNext.lyricsBrowseId) {
-        setLyricsBrowseId(upNext.lyricsBrowseId);
-      }
-      const extras = upNext.tracks.filter((t) => t.videoId !== seedTrack.videoId);
-      if (extras.length > 0) {
-        setQueue((prev) => {
-          const existingIds = new Set(prev.map((t) => t.videoId));
-          const unique = extras.filter((t) => !existingIds.has(t.videoId));
-          return [...prev, ...unique];
-        });
-      }
-    } catch {
-      // non-fatal
-    } finally {
-      setRadioLoading(false);
+  // Infinite Autoplay: seamlessly append YouTube Music Radio recommendations near queue end
+  useEffect(() => {
+    if (
+      !isPlaying ||
+      !settings.autoplayEnabled ||
+      repeat !== "off" ||
+      queue.length === 0 ||
+      queueIndex < 0 ||
+      radioInFlightRef.current
+    ) {
+      return;
     }
-  }, []);
+    const remaining = queue.length - 1 - queueIndex;
+    if (remaining > 2) return;
+    const tail = queue[queue.length - 1];
+    if (!tail || lastAutoplaySeedRef.current === tail.videoId) return;
+    lastAutoplaySeedRef.current = tail.videoId;
+    void populateRadio(tail);
+  }, [isPlaying, queueIndex, queue.length, settings.autoplayEnabled, repeat, populateRadio, queue]);
 
   const handlePlayTrack = useCallback(
     (track: Track, contextTracks?: Track[]) => {
+      radioRequestSeqRef.current += 1;
+      radioInFlightRef.current = false;
+      setRadioLoading(false);
+      lastAutoplaySeedRef.current = null;
+
       if (contextTracks && contextTracks.length > 0) {
         const idx = contextTracks.findIndex((t) => t.videoId === track.videoId);
         const list = idx >= 0 ? contextTracks : [track, ...contextTracks];
         const startIdx = idx >= 0 ? idx : 0;
+        queueRef.current = list;
+        queueIndexRef.current = startIdx;
         setQueue(list);
         setQueueIndex(startIdx);
         void startPlayingTrack(track, false);
+        const seq = radioRequestSeqRef.current;
         void api
           .getUpNext(track.videoId)
           .then((u) => {
-            if (u.lyricsBrowseId) setLyricsBrowseId(u.lyricsBrowseId);
+            if (seq === radioRequestSeqRef.current && u.lyricsBrowseId) {
+              setLyricsBrowseId(u.lyricsBrowseId);
+            }
           })
           .catch(() => {});
       } else {
-        setQueue([track]);
+        const single = [track];
+        queueRef.current = single;
+        queueIndexRef.current = 0;
+        setQueue(single);
         setQueueIndex(0);
         void startPlayingTrack(track, false);
         void populateRadio(track);
       }
     },
     [startPlayingTrack, populateRadio]
+  );
+
+  const handleStartRadio = useCallback(
+    (track: Track) => {
+      handlePlayTrack(track);
+      pushToast(`Starting radio from "${track.title}"`, "info");
+    },
+    [handlePlayTrack, pushToast]
   );
 
   const handleToggleLike = useCallback(
@@ -1613,6 +1702,7 @@ export default function App() {
     onDownload: handleDownloadOffline,
     onPlayNext: handlePlayNext,
     onAddToQueue: handleAddToQueue,
+    onStartRadio: handleStartRadio,
     onAddToPlaylist: handleAddToPlaylist,
     onOpenAlbum: (browseId) => navigate({ view: "album", browseId }),
     onOpenArtist: (browseId) => navigate({ view: "artist", browseId }),
@@ -1951,6 +2041,13 @@ export default function App() {
           queueIndex={queueIndex}
           isPlaying={isPlaying}
           radioLoading={radioLoading}
+          autoplayEnabled={settings.autoplayEnabled}
+          onToggleAutoplay={(enabled) => {
+            if (enabled) {
+              lastAutoplaySeedRef.current = null;
+            }
+            updateSettings({ autoplayEnabled: enabled });
+          }}
           onClose={() => setRightPanel("none")}
           onSelectIndex={(idx) => {
             setQueueIndex(idx);
@@ -1972,12 +2069,21 @@ export default function App() {
           }}
           onClearUpcoming={() => {
             preloadedNextRef.current = null;
+            radioRequestSeqRef.current += 1;
+            radioInFlightRef.current = false;
+            setRadioLoading(false);
             if (queueIndex >= 0) {
-              setQueue((prev) => prev.slice(0, queueIndex + 1));
+              const kept = queue.slice(0, queueIndex + 1);
+              lastAutoplaySeedRef.current = kept[kept.length - 1]?.videoId ?? null;
+              setQueue(kept);
             }
           }}
           onRefreshRadio={() => {
-            if (currentTrack) void populateRadio(currentTrack);
+            const seed = queue[queue.length - 1] ?? currentTrack;
+            if (seed) {
+              lastAutoplaySeedRef.current = null;
+              void populateRadio(seed);
+            }
           }}
         />
       )}
