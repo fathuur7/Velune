@@ -7,7 +7,7 @@
 **A fast, ad-free, open-source YouTube Music desktop client built with Rust, Tauri v2, and React.**
 
 [![No Ads](https://img.shields.io/badge/Ads-No%20Ads%20%E2%80%A2%20Free-10b981?style=for-the-badge)](https://github.com/fathuur7/Velune/releases/latest)
-[![Release](https://img.shields.io/badge/Release-v0.2.1-3b82f6?style=for-the-badge)](https://github.com/fathuur7/Velune/releases/tag/v0.2.1)
+[![Release](https://img.shields.io/badge/Release-v0.2.2-3b82f6?style=for-the-badge)](https://github.com/fathuur7/Velune/releases/tag/v0.2.2)
 [![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux-6366f1?style=for-the-badge)](#download--installation)
 [![Stack](https://img.shields.io/badge/Built%20With-Rust%20%2B%20Tauri%20v2-f97316?style=for-the-badge)](#architecture)
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-22c55e?style=for-the-badge)](./LICENSE)
@@ -31,7 +31,8 @@
 | **Background Playback & System Tray** | Closing the window keeps playback running quietly in the System Tray, with full OS media controls (`SMTC` on Windows / `MPRIS` on Linux) and single-instance focus restore. |
 | **Song & Official Music Video Mode (up to 1080p)** | Toggle between album artwork and synced **480p / 720p / 1080p** official Music Videos inside Now Playing — including automatic Art Track → Official MV matching, automatic SponsorBlock intro/skit timeline alignment + manual Sync nudge, proportional drift lock, Theater mode, and smooth 6–8 MB chunked streaming. |
 | **Word-Synced Karaoke Lyrics & Offline Romanization** | Multi-provider synced lyrics powered by **BetterLyrics** (word-level TTML), **LRCLIB** (LRC / Enhanced LRC), and **YouTube Music**, complete with click-to-seek, timing offset controls, local SQLite caching, and built-in **offline Korean Hangul & Japanese Kana romanization** (`Rom` toggle). |
-| **Floating Mini Player** | Always-on-top borderless **Floating Mini Player** (`368×132`) with live synced lyrics, playback controls, and click-to-seek progress bar (`Ctrl+Alt+M` or System Tray). |
+| **Resizable Floating Mini Player & MV PiP** | Always-on-top borderless **Floating Mini Player** (`Ctrl+Alt+M` or System Tray) supporting Compact and **Official Music Video (PiP)** modes (`480p` / `720p` / `1080p`), free 8-edge/corner resizing, `S` / `M` / `L` presets with saved size, live synced lyrics, and click-to-seek progress bar. |
+| **YouTube Music Auto-Radio & Infinite Autoplay** | Playing any song from Home shelves (Quick picks, Listen again, Music Videos for you) or Search automatically generates a real YouTube Music **Up Next Radio** queue with automatic background refill (`Autoplay` toggle in Queue) and **Start radio** in every track menu. |
 | **SponsorBlock (`music_offtopic`)** | Automatically skips silent cinematic intros, skits, and non-music outros in Official Music Videos using SponsorBlock segments cached locally in SQLite. |
 | **Discord Rich Presence, ListenBrainz & In-App Updates** | Pure-Rust local Discord IPC client (configurable `status_display_type`, paused status, and YouTube Music link button), **ListenBrainz v1** scrobbling & live **Friends Activity** feed, **Shareable PNG Cards** (Lyrics, Track, and Recap in 1:1 & 9:16), system-wide **Global Media Hotkeys**, and a Windows **in-app SHA-256 self-updater** with atomic restart. |
 | **Offline Downloads & Auto Audio Cache** | Pin favorite tracks for offline playback and cache played songs automatically to local disk with configurable storage limits and LRU eviction. |
@@ -74,7 +75,7 @@ Download prebuilt binaries from **[GitHub Releases](https://github.com/fathuur7/
 
 | Platform | Available Builds | Notes |
 | --- | --- | --- |
-| **Windows 10 / 11 (x64)** | [`Velune.Desktop_0.2.1_x64_en-US.msi`](https://github.com/fathuur7/Velune/releases/download/v0.2.1/Velune.Desktop_0.2.1_x64_en-US.msi) (MSI Installer — recommended)<br>[`Velune.Desktop_0.2.1_x64-setup.exe`](https://github.com/fathuur7/Velune/releases/download/v0.2.1/Velune.Desktop_0.2.1_x64-setup.exe) (NSIS Installer)<br>[`velune-desktop-windows-x64-portable.zip`](https://github.com/fathuur7/Velune/releases/download/v0.2.1/velune-desktop-windows-x64-portable.zip) / [`.exe`](https://github.com/fathuur7/Velune/releases/download/v0.2.1/velune-desktop-windows-x64-portable.exe) (Portable) | Portable `.exe` needs **zero extra DLLs**, no Node.js, no Rust, and no `yt-dlp`. Only Microsoft Edge WebView2 Runtime is required (preinstalled on Windows 11 and modern Windows 10). |
+| **Windows 10 / 11 (x64)** | [`Velune.Desktop_0.2.2_x64_en-US.msi`](https://github.com/fathuur7/Velune/releases/download/v0.2.2/Velune.Desktop_0.2.2_x64_en-US.msi) (MSI Installer — recommended)<br>[`Velune.Desktop_0.2.2_x64-setup.exe`](https://github.com/fathuur7/Velune/releases/download/v0.2.2/Velune.Desktop_0.2.2_x64-setup.exe) (NSIS Installer)<br>[`velune-desktop-windows-x64-portable.zip`](https://github.com/fathuur7/Velune/releases/download/v0.2.2/velune-desktop-windows-x64-portable.zip) / [`.exe`](https://github.com/fathuur7/Velune/releases/download/v0.2.2/velune-desktop-windows-x64-portable.exe) (Portable) | Portable `.exe` needs **zero extra DLLs**, no Node.js, no Rust, and no `yt-dlp`. Only Microsoft Edge WebView2 Runtime is required (preinstalled on Windows 11 and modern Windows 10). |
 | **macOS 11+ (Apple Silicon & Intel)** | `.dmg` (`aarch64` & `x86_64`) via GitHub Actions Release workflow | Unsigned builds require right-click → **Open** on first launch. |
 | **Linux (x64)** | `.AppImage` & `.deb` via GitHub Actions Release workflow | `.AppImage` bundles the GStreamer media framework; `.deb` recommends `gstreamer1.0-libav`, `gstreamer1.0-plugins-good`, `gstreamer1.0-plugins-bad`, and `libayatana-appindicator3-1`. |
 
@@ -82,7 +83,7 @@ Download prebuilt binaries from **[GitHub Releases](https://github.com/fathuur7/
 
 Community open-source builds are currently **unsigned** (no paid Authenticode certificate). On first launch, Windows SmartScreen may show *"Windows protected your PC"*:
 
-1. Verify the downloaded portable executable against [`velune-desktop-windows-x64-portable.sha256.txt`](https://github.com/fathuur7/Velune/releases/download/v0.2.1/velune-desktop-windows-x64-portable.sha256.txt) (and GitHub Build Provenance attestations in the Release):
+1. Verify the downloaded portable executable against [`velune-desktop-windows-x64-portable.sha256.txt`](https://github.com/fathuur7/Velune/releases/download/v0.2.2/velune-desktop-windows-x64-portable.sha256.txt) (and GitHub Build Provenance attestations in the Release):
    ```powershell
    Get-FileHash .\velune-desktop-windows-x64-portable.exe -Algorithm SHA256
    ```
