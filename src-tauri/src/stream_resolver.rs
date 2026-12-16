@@ -192,7 +192,9 @@ impl StreamResolver {
             is_art_track = meta.is_art_track;
             if !meta.is_art_track {
                 if let Some(direct) = meta.direct_video {
-                    if self.probe_stream_url(&direct.url, &HashMap::new()).await {
+                    if !is_square_art_video(direct.width, direct.height)
+                        && self.probe_stream_url(&direct.url, &HashMap::new()).await
+                    {
                         let stream = UpstreamVideoStream {
                             video_id: track.video_id.clone(),
                             url: direct.url,
@@ -215,6 +217,8 @@ impl StreamResolver {
                             .await
                             .insert(track.video_id.clone(), (track.video_id.clone(), false));
                         return Ok((stream, false));
+                    } else if is_square_art_video(direct.width, direct.height) {
+                        is_art_track = true;
                     }
                 }
             }
@@ -222,54 +226,80 @@ impl StreamResolver {
 
         // Step 2: Art Track -> look up official MV counterpart (/next + ranked videos search in parallel)
         if is_art_track {
-            let (cp_id, searched_ids) = tokio::join!(
-                self.innertube.get_mv_counterpart(&track.video_id),
-                self.search_official_mv_candidates(track)
-            );
-            let mut candidates: Vec<String> = Vec::new();
-            if let Some(id) = cp_id {
-                candidates.push(id);
-            }
-            for id in searched_ids {
-                if !candidates.contains(&id) {
-                    candidates.push(id);
-                }
-            }
-
-            let mut last_err: Option<StreamResolveError> = None;
-            for mv_id in candidates.into_iter().take(3) {
-                match self.resolve_video_by_id(&mv_id, max_height, false).await {
-                    Ok(stream) => {
-                        self.counterpart_cache
-                            .write()
-                            .await
-                            .insert(track.video_id.clone(), (mv_id, true));
-                        return Ok((stream, true));
-                    }
-                    Err(err) => {
-                        warn!("MV candidate {mv_id} for {} failed: {err}", track.video_id);
-                        last_err = Some(err);
-                    }
-                }
-            }
-
-            return Err(last_err.unwrap_or_else(|| {
-                StreamResolveError::Unavailable(
-                    track.video_id.clone(),
-                    "No music video available for this track".to_string(),
-                )
-            }));
+            return self.resolve_mv_counterpart(track, max_height).await;
         }
 
-        // Step 3: Non-ATV video whose direct InnerTube URL was ciphered -> fallback to yt-dlp
+        // Step 3: Non-ATV video whose direct InnerTube URL was ciphered (or metadata unavailable) -> yt-dlp
         let stream = self
             .resolve_video_by_id(&track.video_id, max_height, false)
             .await?;
+
+        // Defense in depth: if yt-dlp returned a square static Art Track video (e.g. 480x480),
+        // treat it as an Art Track and resolve the real widescreen Official MV counterpart instead.
+        if is_square_art_video(stream.width, stream.height) {
+            info!(
+                "Track {} resolved to square {:?}x{:?} Art Track video; searching official MV counterpart",
+                track.video_id, stream.width, stream.height
+            );
+            return self.resolve_mv_counterpart(track, max_height).await;
+        }
+
         self.counterpart_cache
             .write()
             .await
             .insert(track.video_id.clone(), (track.video_id.clone(), false));
         Ok((stream, false))
+    }
+
+    async fn resolve_mv_counterpart(
+        &self,
+        track: &Track,
+        max_height: u32,
+    ) -> Result<(UpstreamVideoStream, bool), StreamResolveError> {
+        let (cp_id, searched_ids) = tokio::join!(
+            self.innertube.get_mv_counterpart(&track.video_id),
+            self.search_official_mv_candidates(track)
+        );
+        let mut candidates: Vec<String> = Vec::new();
+        if let Some(id) = cp_id {
+            candidates.push(id);
+        }
+        for id in searched_ids {
+            if !candidates.contains(&id) {
+                candidates.push(id);
+            }
+        }
+
+        let mut last_err: Option<StreamResolveError> = None;
+        for mv_id in candidates.into_iter().take(4) {
+            match self.resolve_video_by_id(&mv_id, max_height, false).await {
+                Ok(stream) => {
+                    if is_square_art_video(stream.width, stream.height) {
+                        warn!(
+                            "Skipping square {:?}x{:?} MV candidate {mv_id} for {}",
+                            stream.width, stream.height, track.video_id
+                        );
+                        continue;
+                    }
+                    self.counterpart_cache
+                        .write()
+                        .await
+                        .insert(track.video_id.clone(), (mv_id, true));
+                    return Ok((stream, true));
+                }
+                Err(err) => {
+                    warn!("MV candidate {mv_id} for {} failed: {err}", track.video_id);
+                    last_err = Some(err);
+                }
+            }
+        }
+
+        Err(last_err.unwrap_or_else(|| {
+            StreamResolveError::Unavailable(
+                track.video_id.clone(),
+                "No music video available for this track".to_string(),
+            )
+        }))
     }
 
     pub async fn resolve_video_by_id(
@@ -360,12 +390,50 @@ impl StreamResolver {
     async fn search_official_mv_candidates(&self, track: &Track) -> Vec<String> {
         let clean = clean_song_title(&track.title);
         let artist = track.artist_display();
-        let query = format!("{artist} {clean} MV").trim().to_string();
-        let Ok(res) = self.innertube.search(&query, "videos").await else {
+        let primary_query = format!("{artist} {clean} MV").trim().to_string();
+        let fallback_query = format!("{artist} {clean}").trim().to_string();
+
+        let (primary_scored, fallback_scored) = if !fallback_query.is_empty() && fallback_query != primary_query {
+            tokio::join!(
+                self.search_mv_candidates_for_query(track, &primary_query),
+                self.search_mv_candidates_for_query(track, &fallback_query)
+            )
+        } else {
+            (
+                self.search_mv_candidates_for_query(track, &primary_query).await,
+                Vec::new(),
+            )
+        };
+
+        let mut best_by_id: HashMap<String, (i32, usize)> = HashMap::new();
+        for (score, rank, id) in primary_scored.into_iter().chain(fallback_scored) {
+            best_by_id
+                .entry(id)
+                .and_modify(|e| {
+                    if score > e.0 || (score == e.0 && rank < e.1) {
+                        *e = (score, rank);
+                    }
+                })
+                .or_insert((score, rank));
+        }
+
+        let mut merged: Vec<(i32, usize, String)> = best_by_id
+            .into_iter()
+            .map(|(id, (score, rank))| (score, rank, id))
+            .collect();
+        merged.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+        merged.into_iter().map(|(_, _, id)| id).collect()
+    }
+
+    async fn search_mv_candidates_for_query(
+        &self,
+        track: &Track,
+        query: &str,
+    ) -> Vec<(i32, usize, String)> {
+        let Ok(res) = self.innertube.search(query, "videos").await else {
             return Vec::new();
         };
 
-        let clean_lower = clean.to_lowercase();
         let artist_lower = track
             .artists
             .first()
@@ -385,19 +453,11 @@ impl StreamResolver {
                     rank += 1;
 
                     let t_low = cand.title.to_lowercase();
-                    let t_clean_low = clean_song_title(&cand.title).to_lowercase();
                     let a_low = cand.artist_display().to_lowercase();
-                    let mut score: i32 = 0;
-
-                    // Official YouTube Music videos usually have clean exact titles ("STYLE", "Eleven")
-                    // and appear first in FILTER_VIDEO results.
-                    if !clean_lower.is_empty() {
-                        if t_clean_low == clean_lower {
-                            score += 9;
-                        } else if t_low.contains(&clean_lower) {
-                            score += 5;
-                        }
-                    }
+                    let Some(title_score) = title_matches_track(&cand.title, &track.title) else {
+                        continue;
+                    };
+                    let mut score: i32 = title_score;
 
                     if !artist_lower.is_empty() {
                         if a_low == artist_lower {
@@ -449,6 +509,11 @@ impl StreamResolver {
                         || t_low.contains("remix")
                         || t_low.contains("pixel")
                         || t_low.contains("but only")
+                        || t_low.contains("432hz")
+                        || t_low.contains("slowed")
+                        || t_low.contains("sped up")
+                        || t_low.contains("nightcore")
+                        || t_low.contains("8d audio")
                     {
                         score -= 10;
                     }
@@ -460,15 +525,7 @@ impl StreamResolver {
             }
         }
 
-        // Highest score first; tie-break by original YouTube search rank
-        scored.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
-        let mut out = Vec::new();
-        for (_, _, id) in scored {
-            if !out.contains(&id) {
-                out.push(id);
-            }
-        }
-        out
+        scored
     }
 
     async fn resolve_video_via_yt_dlp(
@@ -703,4 +760,135 @@ pub fn detect_yt_dlp() -> Option<PathBuf> {
     }
 
     None
+}
+
+fn is_square_art_video(width: Option<u32>, height: Option<u32>) -> bool {
+    match (width, height) {
+        (Some(w), Some(h)) if w > 0 && h > 0 => (w as i32 - h as i32).abs() <= 16,
+        _ => false,
+    }
+}
+
+fn strip_all_parentheticals(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut depth_paren = 0usize;
+    let mut depth_brack = 0usize;
+    for ch in s.chars() {
+        match ch {
+            '(' => depth_paren += 1,
+            ')' => depth_paren = depth_paren.saturating_sub(1),
+            '[' => depth_brack += 1,
+            ']' => depth_brack = depth_brack.saturating_sub(1),
+            _ if depth_paren == 0 && depth_brack == 0 => out.push(ch),
+            _ => {}
+        }
+    }
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn contains_token_word(haystack: &str, needle: &str) -> bool {
+    if needle.is_empty() {
+        return false;
+    }
+    haystack
+        .split(|c: char| !c.is_alphanumeric())
+        .any(|tok| tok == needle)
+}
+
+/// Returns a positive title relevance score if `cand_title` refers to the same song as
+/// `track_title`, or `None` when the candidate is a different song (prevents matching
+/// unrelated songs by the same artist).
+fn title_matches_track(cand_title: &str, track_title: &str) -> Option<i32> {
+    let want_clean = clean_song_title(track_title).to_lowercase();
+    let cand_clean = clean_song_title(cand_title).to_lowercase();
+    let cand_low = cand_title.to_lowercase();
+    if want_clean.is_empty() {
+        return None;
+    }
+    if cand_clean == want_clean {
+        return Some(9);
+    }
+    if want_clean.chars().count() >= 3 && cand_low.contains(&want_clean) {
+        return Some(6);
+    }
+    let want_core = strip_all_parentheticals(&want_clean);
+    if want_core.chars().count() >= 3 {
+        if strip_all_parentheticals(&cand_clean) == want_core {
+            return Some(7);
+        }
+        if cand_low.contains(&want_core) {
+            return Some(5);
+        }
+    } else if !want_core.is_empty() && contains_token_word(&cand_low, &want_core) {
+        return Some(5);
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{is_square_art_video, title_matches_track, StreamResolver};
+    use crate::innertube::InnerTubeClient;
+    use crate::models::{ArtistRef, Track};
+
+    #[test]
+    fn detects_square_art_track_videos_and_allows_widescreen_mvs() {
+        assert!(is_square_art_video(Some(480), Some(480)));
+        assert!(is_square_art_video(Some(720), Some(720)));
+        assert!(is_square_art_video(Some(1080), Some(1080)));
+        assert!(!is_square_art_video(Some(854), Some(480)));
+        assert!(!is_square_art_video(Some(1280), Some(720)));
+        assert!(!is_square_art_video(Some(1920), Some(1080)));
+        assert!(!is_square_art_video(None, Some(480)));
+    }
+
+    #[test]
+    fn mv_title_matcher_accepts_same_song_and_rejects_unrelated_artist_tracks() {
+        assert_eq!(title_matches_track("Unreal (LIZ Solo)", "Unreal (LIZ Solo)"), Some(9));
+        assert!(title_matches_track("IVE 아이브 LIZ 리즈 'Unreal' Special Clip", "Unreal (LIZ Solo)").is_some());
+        assert_eq!(title_matches_track("TKO", "Unreal (LIZ Solo)"), None);
+        assert_eq!(title_matches_track("BANG BANG", "Unreal (LIZ Solo)"), None);
+        assert_eq!(title_matches_track("[8K] Fancam", "8"), None);
+        assert!(title_matches_track("IVE (WONYOUNG) '8' MV", "8").is_some());
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn live_art_track_resolves_widescreen_mv_counterpart() {
+        let http = reqwest::Client::builder().build().unwrap();
+        let innertube = InnerTubeClient::new(http.clone());
+        let resolver = StreamResolver::new(innertube, http);
+        let track = Track {
+            video_id: "Db_frcpWtvE".to_string(),
+            title: "Unreal (LIZ Solo)".to_string(),
+            artists: vec![ArtistRef {
+                name: "IVE".to_string(),
+                browse_id: None,
+            }],
+            album: None,
+            duration_seconds: Some(162),
+            thumbnail: String::new(),
+            is_explicit: false,
+        };
+        let cands = resolver.search_official_mv_candidates(&track).await;
+        println!("LIVE_CANDS: {:?}", cands);
+        assert!(!cands.contains(&"SA9NQBLALlo".to_string()), "must reject unrelated TKO video");
+        assert!(!cands.contains(&"_Y5f5I8-vN8".to_string()), "must reject unrelated BANG BANG video");
+        let (stream, is_counterpart) = resolver
+            .resolve_video_for_track(&track, 480)
+            .await
+            .expect("should resolve official MV counterpart for Db_frcpWtvE");
+        println!(
+            "LIVE_MV_FIX: id={} is_counterpart={} dims={:?}x{:?} source={}",
+            stream.video_id, is_counterpart, stream.width, stream.height, stream.source
+        );
+        assert!(is_counterpart, "expected Official MV counterpart");
+        assert_ne!(stream.video_id, "Db_frcpWtvE");
+        assert!(
+            !is_square_art_video(stream.width, stream.height),
+            "expected widescreen MV, got {:?}x{:?}",
+            stream.width,
+            stream.height
+        );
+    }
 }

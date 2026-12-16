@@ -1002,20 +1002,35 @@ impl InnerTubeClient {
                 continue;
             };
 
-            let status = val
-                .pointer("/playabilityStatus/status")
-                .and_then(|v| v.as_str())
-                .unwrap_or_default();
-            if status != "OK" {
-                continue;
-            }
-
             let duration = val
                 .pointer("/videoDetails/lengthSeconds")
                 .and_then(|v| v.as_str())
                 .and_then(|s| s.parse::<u32>().ok());
             if duration.is_some() {
                 fallback_duration = duration;
+            }
+
+            // Detect Art Tracks (Topic channels / "Provided to YouTube by ...") even when
+            // playabilityStatus != "OK" (e.g. VISIONOS returning UNPLAYABLE with full videoDetails),
+            // so resolve_video_for_track still triggers Official MV counterpart lookup instead of
+            // falling back to yt-dlp on a square album-cover stream.
+            if detect_is_art_track(&val, None, None) {
+                fallback_art_track = true;
+            }
+
+            let status = val
+                .pointer("/playabilityStatus/status")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default();
+            if status != "OK" {
+                if fallback_art_track {
+                    return Ok(VideoPlayerMetadata {
+                        is_art_track: true,
+                        duration_seconds: duration.or(fallback_duration),
+                        direct_video: None,
+                    });
+                }
+                continue;
             }
 
             let mut combined: Vec<Value> = Vec::new();
@@ -1033,16 +1048,12 @@ impl InnerTubeClient {
             }
 
             if let Some(best) = pick_best_direct_video_format(&combined, max_height, duration) {
-                let is_art = detect_is_art_track(&val, best.width, best.height);
+                let is_art = fallback_art_track || detect_is_art_track(&val, best.width, best.height);
                 return Ok(VideoPlayerMetadata {
                     is_art_track: is_art,
                     duration_seconds: duration.or(fallback_duration),
                     direct_video: Some(best),
                 });
-            }
-
-            if detect_is_art_track(&val, None, None) {
-                fallback_art_track = true;
             }
         }
 

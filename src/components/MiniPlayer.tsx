@@ -561,19 +561,18 @@ export function MiniPlayer() {
             </div>
           )}
 
-          {/* Top-left hover badge: resolution + counterpart indicator */}
-          {videoInfo && !videoError && (
+          {/* Top-left hover badge: counterpart MV + SponsorBlock sync indicator */}
+          {videoInfo && !videoError && (videoInfo.isCounterpart || autoOffsetSec > 0.25) && (
             <div className="pointer-events-none absolute left-2 top-2 opacity-0 group-hover:opacity-100 transition-opacity duration-150">
-              <span className="px-2 py-0.5 rounded-full bg-black/65 border border-white/10 text-[10px] font-num text-white/90">
-                {videoInfo.height ? `${videoInfo.height}p` : `${videoQuality}p`}
-                {videoInfo.isCounterpart ? " · MV" : ""}
+              <span className="px-2 py-0.5 rounded-full bg-black/75 border border-white/10 text-[10px] font-num text-white/90">
+                {videoInfo.isCounterpart ? "Official MV" : "Sync"}
                 {autoOffsetSec > 0.25 ? ` · +${autoOffsetSec.toFixed(1)}s` : ""}
               </span>
             </div>
           )}
 
           {/* Top-right window & mode controls */}
-          <div className="absolute right-2 top-2 z-20 flex items-center gap-0.5 px-1 py-0.5 rounded-full bg-black/60 border border-white/[0.1] opacity-85 group-hover:opacity-100 transition-opacity">
+          <div className="absolute right-2 top-2 z-20 flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-black/75 border border-white/[0.12] opacity-85 group-hover:opacity-100 transition-opacity">
             {videoInfo && !videoError && (
               <button
                 type="button"
