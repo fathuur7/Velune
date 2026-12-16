@@ -1,6 +1,6 @@
 [package]
 name = "velune-desktop"
-version = "0.2.2"
+version = "0.2.3"
 description = "Velune Desktop — Rust & Tauri v2 YouTube Music client"
 authors = ["Velune Desktop"]
 license = "GPL-3.0"
