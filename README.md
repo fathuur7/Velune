@@ -47,7 +47,7 @@
     <td width="50%" valign="top">
       <strong>Now Playing &amp; Word-Synced Karaoke Lyrics</strong><br /><br />
       <img src="./docs/screenshots/now-playing-lyrics.png" alt="Velune Desktop — Now Playing and Word-Synced Karaoke Lyrics" width="100%" /><br />
-      <sub>Dynamic cover-art tonal backdrop, word-level BetterLyrics / LRCLIB / YouTube lyrics with timing offset, live spectrum visualizer, and Canvas2D wavy scrubber.</sub>
+      <sub>Dynamic cover-art tonal backdrop, word-level BetterLyrics / LRCLIB / YouTube lyrics with Share Quote and timing offset, live spectrum visualizer, and Canvas2D wavy scrubber.</sub>
     </td>
     <td width="50%" valign="top">
       <strong>Official Music Video Mode (1080p + Auto MV Sync)</strong><br /><br />
@@ -57,9 +57,21 @@
   </tr>
   <tr>
     <td width="50%" valign="top">
+      <strong>Resizable Floating Mini Player (MV PiP) &amp; Auto-Radio Queue</strong><br /><br />
+      <img src="./docs/screenshots/mini-player-mv.png" alt="Velune Desktop — Resizable Floating Mini Player in Official MV Mode over Autoplay Queue" width="100%" /><br />
+      <sub>Always-on-top Mini Player with Compact &amp; Official MV modes (<code>480p</code> / <code>720p</code> / <code>1080p</code>), free 8-edge resize + <code>S</code> / <code>M</code> / <code>L</code> presets, synced lyric overlay, and YouTube Music Autoplay queue.</sub>
+    </td>
+    <td width="50%" valign="top">
       <strong>Built-in Audio Studio &amp; 10-Band Equalizer</strong><br /><br />
       <img src="./docs/screenshots/audio-studio.png" alt="Velune Desktop — Audio Studio with Live Spectrum and 10-Band EQ" width="100%" /><br />
-      <sub>Live frequency spectrum, 10-band graphic EQ with presets, equal-power crossfade, playback speed with vocal pitch preservation, EBU R128 loudness normalization, and auto-cache.</sub>
+      <sub>Live frequency spectrum, 10-band graphic EQ with presets, equal-power crossfade, playback speed with vocal pitch preservation, Sleep Timer, and loudness normalization.</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <strong>Desktop Settings, Discord RPC &amp; ListenBrainz</strong><br /><br />
+      <img src="./docs/screenshots/settings-integrations.png" alt="Velune Desktop — 3-Tab Settings Modal with Discord Rich Presence and ListenBrainz" width="100%" /><br />
+      <sub>Dedicated 3-tab Settings modal with System Tray controls, local Discord Rich Presence (Artist/Track/App header), ListenBrainz Friends Activity, Global Hotkeys, and SHA-256 self-updater.</sub>
     </td>
     <td width="50%" valign="top">
       <strong>Local YouTube Music Account &amp; Sync</strong><br /><br />
