@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Heart } from "lucide-react";
 import { formatDuration } from "../api/tauri";
 import type { DualDeckAudioEngine } from "../audio/AudioEngine";
+import { drawRoundedRect, observeElementResize } from "../utils/canvasCompat";
 
 /** Authentic geometric V mark inspired directly by Velune's header glyph */
 export function VeluneMark({ className = "w-6 h-6" }: { className?: string }) {
@@ -344,7 +345,7 @@ export function VeluneScrubber({
 
         ctx.fillStyle = "#f5f5f4";
         ctx.beginPath();
-        ctx.roundRect(tx - thumbW / 2, midY - thumbH / 2, thumbW, thumbH, thumbW / 2);
+        drawRoundedRect(ctx, tx - thumbW / 2, midY - thumbH / 2, thumbW, thumbH, thumbW / 2);
         ctx.fill();
       }
 
@@ -374,15 +375,11 @@ export function VeluneScrubber({
     kickLoopRef.current = kickLoop;
     kickLoop();
 
-    const ro = new ResizeObserver((entries) => {
-      const entry = entries[0];
-      if (entry) {
-        cachedW = Math.max(1, entry.contentRect.width);
-        cachedH = Math.max(1, entry.contentRect.height);
-      }
+    const disconnectResize = observeElementResize(container, (w, h) => {
+      if (w > 0) cachedW = Math.max(1, w);
+      if (h > 0) cachedH = Math.max(1, h);
       kickLoop();
     });
-    ro.observe(container);
 
     const mo = new MutationObserver(() => {
       cachedAccent =
@@ -401,17 +398,25 @@ export function VeluneScrubber({
     document.addEventListener("visibilitychange", onVisibility);
 
     const onMotionChange = () => kickLoop();
-    reducedMotionQuery.addEventListener("change", onMotionChange);
+    if (typeof reducedMotionQuery.addEventListener === "function") {
+      reducedMotionQuery.addEventListener("change", onMotionChange);
+    } else if (typeof reducedMotionQuery.addListener === "function") {
+      reducedMotionQuery.addListener(onMotionChange);
+    }
 
     return () => {
       if (rafRef.current) {
         cancelAnimationFrame(rafRef.current);
         rafRef.current = 0;
       }
-      ro.disconnect();
+      disconnectResize();
       mo.disconnect();
       document.removeEventListener("visibilitychange", onVisibility);
-      reducedMotionQuery.removeEventListener("change", onMotionChange);
+      if (typeof reducedMotionQuery.removeEventListener === "function") {
+        reducedMotionQuery.removeEventListener("change", onMotionChange);
+      } else if (typeof reducedMotionQuery.removeListener === "function") {
+        reducedMotionQuery.removeListener(onMotionChange);
+      }
     };
   }, []);
 

@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import type { DualDeckAudioEngine } from "../audio/AudioEngine";
+import { drawRoundedRect, observeElementResize } from "../utils/canvasCompat";
 
 interface SpectrumCanvasProps {
   engine: DualDeckAudioEngine;
@@ -75,7 +76,7 @@ export function SpectrumCanvas({
         const alpha = hasData ? 0.35 + raw * 0.65 : 0.16;
         ctx.fillStyle = `rgba(${cachedAccent}, ${alpha.toFixed(2)})`;
         ctx.beginPath();
-        ctx.roundRect(x, y, barW, barH, Math.min(3, barW / 2));
+        drawRoundedRect(ctx, x, y, barW, barH, Math.min(3, barW / 2));
         ctx.fill();
       }
 
@@ -93,11 +94,10 @@ export function SpectrumCanvas({
     };
     kick();
 
-    const ro = new ResizeObserver((entries) => {
-      if (entries[0]) cachedW = entries[0].contentRect.width || 300;
+    const disconnectResize = observeElementResize(canvas, (w) => {
+      cachedW = w || 300;
       kick();
     });
-    ro.observe(canvas);
 
     const mo = new MutationObserver(() => {
       cachedAccent =
@@ -117,7 +117,7 @@ export function SpectrumCanvas({
 
     return () => {
       if (rafId) cancelAnimationFrame(rafId);
-      ro.disconnect();
+      disconnectResize();
       mo.disconnect();
       document.removeEventListener("visibilitychange", onVis);
     };

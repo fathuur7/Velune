@@ -639,9 +639,14 @@ impl StreamResolver {
     ) -> Result<UpstreamStream, String> {
         let target_url = format!("https://music.youtube.com/watch?v={video_id}");
         let mut cmd = Command::new(yt_dlp);
+        #[cfg(target_os = "macos")]
+        const AUDIO_FMT_SELECTOR: &str = "bestaudio[ext=m4a]/bestaudio[acodec^=mp4a]/bestaudio";
+        #[cfg(not(target_os = "macos"))]
+        const AUDIO_FMT_SELECTOR: &str = "bestaudio[ext=webm]/bestaudio[ext=m4a]/bestaudio";
+
         cmd.args([
             "-f",
-            "bestaudio[ext=webm]/bestaudio[ext=m4a]/bestaudio",
+            AUDIO_FMT_SELECTOR,
             "--no-playlist",
             "--no-warnings",
             "--dump-single-json",

@@ -30,6 +30,7 @@ import type {
   Track,
 } from "../types/music";
 import { artistNames, formatDuration } from "../api/tauri";
+import { observeElementResize } from "../utils/canvasCompat";
 import { MediaCard } from "./MediaCard";
 import { TrackRow } from "./TrackRow";
 import { EqualizerBars, HeartLikeButton } from "./CustomControls";
@@ -97,11 +98,10 @@ function useHorizontalScroll(itemCount: number) {
     syncEdges();
     const onScroll = () => syncEdges();
     el.addEventListener("scroll", onScroll, { passive: true });
-    const ro = new ResizeObserver(syncEdges);
-    ro.observe(el);
+    const disconnectResize = observeElementResize(el, () => syncEdges());
     return () => {
       el.removeEventListener("scroll", onScroll);
-      ro.disconnect();
+      disconnectResize();
     };
   }, [syncEdges, itemCount]);
 

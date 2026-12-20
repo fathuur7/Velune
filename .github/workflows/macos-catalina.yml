@@ -1,0 +1,93 @@
+name: Experimental macOS Catalina (10.15) Build
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - 'exp/macos-catalina'
+
+jobs:
+  build-catalina-x64:
+    runs-on: macos-latest
+    env:
+      MACOSX_DEPLOYMENT_TARGET: '10.15'
+      VELUNE_CATALINA: '1'
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Setup Rust stable (Intel x86_64 target)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-apple-darwin
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+          key: catalina-10-15
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Build and audit Catalina legacy frontend bundle
+        run: |
+          npm run build:catalina
+          npm run verify:catalina
+
+      - name: Run Rust unit tests
+        working-directory: src-tauri
+        run: cargo test --lib
+
+      - name: Build experimental Intel macOS 10.15 DMG
+        run: |
+          npx tauri build \
+            --target x86_64-apple-darwin \
+            --config src-tauri/tauri.catalina.conf.json \
+            --bundles dmg
+
+      - name: Verify Mach-O minos 10.15, Info.plist, and prepare artifact
+        run: |
+          set -euo pipefail
+          APP_PATH=$(find src-tauri/target/x86_64-apple-darwin/release/bundle/macos -maxdepth 1 -name '*.app' | head -n 1)
+          DMG_PATH=$(find src-tauri/target/x86_64-apple-darwin/release/bundle/dmg -maxdepth 1 -name '*.dmg' | head -n 1)
+
+          if [ -z "$APP_PATH" ] || [ -z "$DMG_PATH" ]; then
+            echo "Missing built .app or .dmg bundle"
+            exit 1
+          fi
+
+          MIN_VER=$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$APP_PATH/Contents/Info.plist")
+          echo "LSMinimumSystemVersion=$MIN_VER"
+          if [ "$MIN_VER" != "10.15" ]; then
+            echo "Expected LSMinimumSystemVersion=10.15, got $MIN_VER"
+            exit 1
+          fi
+
+          BIN_PATH=$(find "$APP_PATH/Contents/MacOS" -maxdepth 1 -type f | head -n 1)
+          echo "Inspecting Mach-O load commands for: $BIN_PATH"
+          otool -l "$BIN_PATH" | grep -A 4 -E 'LC_BUILD_VERSION|LC_VERSION_MIN_MACOSX'
+          if ! otool -l "$BIN_PATH" | grep -E 'minos 10\.15|version 10\.15'; then
+            echo "Binary was not linked with macOS 10.15 minimum version!"
+            exit 1
+          fi
+
+          mkdir -p catalina-dist
+          OUT_DMG="catalina-dist/Velune.Desktop_catalina_x64.dmg"
+          cp "$DMG_PATH" "$OUT_DMG"
+          shasum -a 256 "$OUT_DMG" > "$OUT_DMG.sha256.txt"
+          cat "$OUT_DMG.sha256.txt"
+
+      - name: Upload experimental Catalina DMG artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Velune-Desktop-macOS-Catalina-x64
+          path: catalina-dist/*
+          retention-days: 30

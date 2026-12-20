@@ -1295,6 +1295,20 @@ fn pick_best_direct_audio_format(
     loudness_db: Option<f64>,
     duration_seconds: Option<u32>,
 ) -> Option<DirectPlayerCandidate> {
+    pick_best_direct_audio_format_for_platform(
+        formats,
+        loudness_db,
+        duration_seconds,
+        cfg!(target_os = "macos"),
+    )
+}
+
+fn pick_best_direct_audio_format_for_platform(
+    formats: &[Value],
+    loudness_db: Option<f64>,
+    duration_seconds: Option<u32>,
+    prefer_aac: bool,
+) -> Option<DirectPlayerCandidate> {
     let mut best: Option<(i64, DirectPlayerCandidate)> = None;
 
     for fmt in formats {
@@ -1316,8 +1330,18 @@ fn pick_best_direct_audio_format(
             .and_then(|v| v.as_u64())
             .unwrap_or(0);
 
-        // Prefer Opus (audio/webm) slightly over AAC (audio/mp4) at equivalent bitrates
-        let codec_bonus: i64 = if mime.contains("opus") || mime.contains("webm") {
+        // On macOS, strongly prefer AAC (audio/mp4) because WKWebView on Catalina (10.15)
+        // and early Big Sur lacks native WebM/Opus decoding and CoreAudio decodes AAC in hardware.
+        // On Windows/Linux, prefer Opus (audio/webm) slightly over AAC at equivalent bitrates.
+        let codec_bonus: i64 = if prefer_aac {
+            if mime.contains("mp4") || mime.contains("m4a") {
+                500_000
+            } else if mime.contains("mpeg") {
+                200_000
+            } else {
+                0
+            }
+        } else if mime.contains("opus") || mime.contains("webm") {
             25_000
         } else if mime.contains("mp4") {
             15_000
@@ -2841,5 +2865,32 @@ mod tests {
         assert_eq!(up.tracks[0].video_id, "seed01");
         assert_eq!(up.tracks[1].video_id, "rec02");
         assert_eq!(up.lyrics_browse_id.as_deref(), Some("MPLYt_123456"));
+    }
+
+    #[test]
+    fn prefers_aac_on_macos_and_opus_elsewhere() {
+        let formats = vec![
+            json!({
+                "url": "https://cdn.example/audio.webm",
+                "mimeType": "audio/webm; codecs=\"opus\"",
+                "averageBitrate": 160_000
+            }),
+            json!({
+                "url": "https://cdn.example/audio.m4a",
+                "mimeType": "audio/mp4; codecs=\"mp4a.40.2\"",
+                "averageBitrate": 129_000
+            }),
+        ];
+
+        let mac_pick = pick_best_direct_audio_format_for_platform(&formats, None, Some(180), true)
+            .expect("macOS should select AAC audio/mp4");
+        assert_eq!(mac_pick.mime_type, "audio/mp4");
+        assert_eq!(mac_pick.url, "https://cdn.example/audio.m4a");
+
+        let other_pick =
+            pick_best_direct_audio_format_for_platform(&formats, None, Some(180), false)
+                .expect("non-macOS should select Opus audio/webm");
+        assert_eq!(other_pick.mime_type, "audio/webm");
+        assert_eq!(other_pick.url, "https://cdn.example/audio.webm");
     }
 }

@@ -6,6 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
+    "build:catalina": "node scripts/build-catalina.mjs",
+    "verify:catalina": "node scripts/verify-catalina-bundle.mjs",
     "preview": "vite preview",
     "tauri": "tauri"
   },
