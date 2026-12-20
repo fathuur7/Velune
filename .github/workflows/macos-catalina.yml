@@ -51,7 +51,7 @@ jobs:
           npx tauri build \
             --target x86_64-apple-darwin \
             --config src-tauri/tauri.catalina.conf.json \
-            --bundles dmg
+            --bundles app,dmg
 
       - name: Verify Mach-O minos 10.15, Info.plist, and prepare artifact
         run: |
