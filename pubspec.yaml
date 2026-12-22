@@ -1,0 +1,51 @@
+name: velune_mobile
+description: "Velune — Open-source cross-platform YouTube Music client for Android and iOS."
+publish_to: 'none'
+version: 0.1.0+1
+
+environment:
+  sdk: ^3.9.2
+
+dependencies:
+  flutter:
+    sdk: flutter
+  cupertino_icons: ^1.0.8
+  flutter_riverpod: ^2.6.1
+  dio: ^5.8.0
+  just_audio: ^0.9.46
+  audio_service: ^0.18.17
+  audio_session: ^0.1.25
+  video_player: ^2.9.2
+  sqflite: ^2.4.1
+  path: ^1.9.1
+  path_provider: ^2.1.5
+  flutter_secure_storage: ^9.2.4
+  webview_flutter: ^4.10.0
+  crypto: ^3.0.6
+  uuid: ^4.5.1
+  xml: ^6.5.0
+  cached_network_image: ^3.4.1
+  image: ^4.5.2
+  google_fonts: ^6.2.1
+  share_plus: ^10.1.4
+  url_launcher: ^6.3.1
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^5.0.0
+  sqflite_common_ffi: ^2.3.4+4
+  flutter_launcher_icons: ^0.14.3
+
+flutter_launcher_icons:
+  android: true
+  ios: true
+  image_path: "assets/icon/velune_icon.png"
+  adaptive_icon_background: "#0B0B0A"
+  adaptive_icon_foreground: "assets/icon/velune_icon.png"
+  remove_alpha_ios: true
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/icon/velune_icon.png
