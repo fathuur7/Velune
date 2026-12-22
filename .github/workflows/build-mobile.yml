@@ -6,6 +6,10 @@ on:
     branches:
       - 'mobile'
 
+concurrency:
+  group: velune-mobile-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build-android:
     runs-on: ubuntu-latest

@@ -165,7 +165,7 @@ class ListenBrainzService {
       final username = rawUser.isEmpty ? 'friend' : rawUser;
       final listenedAt =
           ((meta['listened_at'] ?? ev['created']) as num?)?.toInt();
-      final evId = (ev['id'] as num?)?.toInt()?.toString() ??
+      final evId = (ev['id'] as num?)?.toInt().toString() ??
           '$username:${listenedAt ?? 0}:$i';
 
       out.add(
