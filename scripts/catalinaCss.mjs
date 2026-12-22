@@ -7,7 +7,10 @@
  *   - `::backdrop` in selector lists (invalidates the entire rule in Safari < 15.4)
  *   - `color-mix()` (ignored in Safari < 16.2 / 16.4)
  *   - `oklch()` (ignored in Safari < 15.4)
- *   - `inset:` / `inset-inline:` / `inset-block:` (ignored in Safari < 14.1)
+ *   - `inset*`, `padding-inline*`, `padding-block*`, `margin-inline*`, `margin-block*`,
+ *     `border-inline*`, `border-block*` (shorthands ignored in Safari < 14.1)
+ *   - Flexbox `gap` / `column-gap` / `row-gap` (ignored on `display: flex` in Safari < 14.1)
+ *   - `aspect-ratio` (`aspect-square` / `aspect-video` ignored in Safari < 15.0)
  *   - individual `translate:` / `scale:` / `rotate:` properties (ignored in Safari < 14.1)
  *   - `:where(...)` / `:is(...)` selectors (ignored in Safari < 14.0)
  *
@@ -26,16 +29,12 @@ function linearToSrgbByte(c) {
   return Math.round(clamp01(gamma) * 255);
 }
 
-/** Converts an OKLCH color (`L` in 0..1 or 0..100%, `C` chroma, `H` degrees) to `#rrggbb` or `rgba(...)`. */
-export function oklchToSrgb(lRaw, cRaw, hRaw, alphaRaw) {
+/** Converts an OKLab color (`L` in 0..1 or 0..100%, `a`, `b`) to `#rrggbb` or `rgba(...)`. */
+export function oklabToSrgb(lRaw, aRaw, bRaw, alphaRaw) {
   let l = parseFloat(lRaw);
   if (String(lRaw).trim().endsWith("%")) l /= 100;
-  const c = parseFloat(cRaw);
-  const hDeg = parseFloat(hRaw);
-  const hRad = (hDeg * Math.PI) / 180;
-
-  const a = c * Math.cos(hRad);
-  const b = c * Math.sin(hRad);
+  const a = parseFloat(aRaw);
+  const b = parseFloat(bRaw);
 
   const l_ = l + 0.3963377774 * a + 0.2158037573 * b;
   const m_ = l - 0.1055613458 * a - 0.0638541728 * b;
@@ -64,6 +63,14 @@ export function oklchToSrgb(lRaw, cRaw, hRaw, alphaRaw) {
 
   const hex = (n) => n.toString(16).padStart(2, "0");
   return `#${hex(r)}${hex(g)}${hex(bl)}`;
+}
+
+/** Converts an OKLCH color (`L` in 0..1 or 0..100%, `C` chroma, `H` degrees) to `#rrggbb` or `rgba(...)`. */
+export function oklchToSrgb(lRaw, cRaw, hRaw, alphaRaw) {
+  const c = parseFloat(cRaw);
+  const hDeg = parseFloat(hRaw);
+  const hRad = (hDeg * Math.PI) / 180;
+  return oklabToSrgb(lRaw, c * Math.cos(hRad), c * Math.sin(hRad), alphaRaw);
 }
 
 function findMatchingDelimiter(src, openIdx, openChar, closeChar) {
@@ -373,13 +380,164 @@ function unwrapWhereAndIs(css) {
   return cur;
 }
 
+function splitTopLevelSpaces(str) {
+  const parts = [];
+  let start = 0;
+  let depth = 0;
+  let quote = null;
+  const s = str.trim();
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (quote) {
+      if (ch === "\\") i++;
+      else if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === "(") {
+      depth++;
+    } else if (ch === ")") {
+      depth = Math.max(0, depth - 1);
+    } else if (/\s/.test(ch) && depth === 0) {
+      const piece = s.slice(start, i).trim();
+      if (piece) parts.push(piece);
+      while (i + 1 < s.length && /\s/.test(s[i + 1])) i++;
+      start = i + 1;
+    }
+  }
+  const tail = s.slice(start).trim();
+  if (tail) parts.push(tail);
+  return parts;
+}
+
+function expandAxisPair(val, firstProp, secondProp) {
+  const parts = splitTopLevelSpaces(val);
+  if (parts.length === 2) {
+    return `${firstProp}:${parts[0]};${secondProp}:${parts[1]}`;
+  }
+  const v = val.trim();
+  return `${firstProp}:${v};${secondProp}:${v}`;
+}
+
+/** Flattens nested `calc(calc(...) ...)` into CSS Values 3 parenthesized `calc((...) ...)`. */
+function flattenNestedCalc(css) {
+  let out = "";
+  let i = 0;
+  let calcDepth = 0;
+  const parenStack = [];
+  while (i < css.length) {
+    if (
+      (css[i] === "c" || css[i] === "C") &&
+      css.slice(i, i + 5).toLowerCase() === "calc(" &&
+      (i === 0 || !/[a-z0-9_-]/i.test(css[i - 1]))
+    ) {
+      out += calcDepth > 0 ? "(" : css.slice(i, i + 5);
+      calcDepth++;
+      parenStack.push(true);
+      i += 5;
+      continue;
+    }
+    const ch = css[i];
+    if (ch === "(") {
+      parenStack.push(false);
+    } else if (ch === ")" && parenStack.length > 0) {
+      if (parenStack.pop()) {
+        calcDepth = Math.max(0, calcDepth - 1);
+      }
+    }
+    out += ch;
+    i++;
+  }
+  return out;
+}
+
+/**
+ * Generates `@supports not (inset:0)` margin fallbacks for Tailwind flexbox `gap` utilities
+ * (Safari 13.0-14.0 lacks flexbox gap; Safari 14.1+ supports both `inset:0` and flexbox gap
+ * natively so the fallback stays inactive and never doubles spacing).
+ */
+function buildCatalinaFlexGapPolyfill(css) {
+  const rules = [];
+  const seen = new Set();
+
+  // Match standalone utility classes like `.gap-3{gap:calc(var(--spacing) * 3)}`
+  const gapRe =
+    /(?<=[}\s])(\.[a-z0-9\\_\[\].-]+)\s*\{\s*(gap|column-gap|row-gap)\s*:\s*([^;{}]+)\s*;?\s*\}/gi;
+  for (const m of css.matchAll(gapRe)) {
+    const cls = m[1];
+    const prop = m[2].toLowerCase();
+    const val = m[3].trim();
+    const key = `${cls}|${prop}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+
+    if (prop === "gap") {
+      rules.push(
+        `.flex:not(.flex-wrap)${cls}>*+*:not(.ml-auto):not(.mx-auto),.inline-flex:not(.flex-wrap)${cls}>*+*:not(.ml-auto):not(.mx-auto){margin-left:${val}}`,
+        `.flex.flex-row-reverse:not(.flex-wrap)${cls}>*+*:not(.mr-auto):not(.mx-auto),.inline-flex.flex-row-reverse:not(.flex-wrap)${cls}>*+*:not(.mr-auto):not(.mx-auto){margin-left:0;margin-right:${val}}`,
+        `.flex.flex-col:not(.flex-wrap)${cls}>*+*:not(.mt-auto):not(.my-auto),.inline-flex.flex-col:not(.flex-wrap)${cls}>*+*:not(.mt-auto):not(.my-auto){margin-left:0;margin-top:${val}}`,
+        `.flex.flex-col-reverse:not(.flex-wrap)${cls}>*+*:not(.mb-auto):not(.my-auto),.inline-flex.flex-col-reverse:not(.flex-wrap)${cls}>*+*:not(.mb-auto):not(.my-auto){margin-left:0;margin-bottom:${val}}`,
+        `@media(min-width:40rem){.flex.sm\\:flex-row:not(.flex-wrap)${cls}>*+*:not(.ml-auto):not(.mx-auto){margin-top:0;margin-left:${val}}}`,
+        `@media(min-width:48rem){.flex.md\\:flex-row:not(.flex-wrap)${cls}>*+*:not(.ml-auto):not(.mx-auto){margin-top:0;margin-left:${val}}}`,
+        `.flex.flex-wrap${cls}>*,.inline-flex.flex-wrap${cls}>*{margin-right:${val};margin-bottom:${val}}`,
+        `.flex.flex-wrap.justify-between${cls}>:last-child,.inline-flex.flex-wrap.justify-between${cls}>:last-child{margin-right:0}`
+      );
+    } else if (prop === "column-gap") {
+      rules.push(
+        `.flex:not(.flex-wrap)${cls}>*+*:not(.ml-auto):not(.mx-auto),.inline-flex:not(.flex-wrap)${cls}>*+*:not(.ml-auto):not(.mx-auto){margin-left:${val}}`,
+        `.flex.flex-col:not(.flex-wrap)${cls}>*+*:not(.ml-auto):not(.mx-auto),.inline-flex.flex-col:not(.flex-wrap)${cls}>*+*:not(.ml-auto):not(.mx-auto){margin-left:0}`,
+        `.flex.flex-wrap${cls}>*,.inline-flex.flex-wrap${cls}>*{margin-right:${val}}`,
+        `.flex.flex-wrap.justify-between${cls}>:last-child,.inline-flex.flex-wrap.justify-between${cls}>:last-child{margin-right:0}`
+      );
+    } else if (prop === "row-gap") {
+      rules.push(
+        `.flex.flex-col:not(.flex-wrap)${cls}>*+*:not(.mt-auto):not(.my-auto),.inline-flex.flex-col:not(.flex-wrap)${cls}>*+*:not(.mt-auto):not(.my-auto){margin-top:${val}}`,
+        `.flex.flex-wrap${cls}>*,.inline-flex.flex-wrap${cls}>*{margin-bottom:${val}}`
+      );
+    }
+  }
+
+  if (rules.length === 0) return "";
+  return `@supports not (inset:0){${rules.join("")}}`;
+}
+
+/**
+ * Generates `@supports not (aspect-ratio:1/1)` padding-top ratio fallbacks for Safari 13-14.
+ */
+function buildCatalinaAspectRatioPolyfill(css) {
+  const parts = [];
+  if (css.includes(".aspect-square")) {
+    parts.push(
+      `.aspect-square:not(img):not(canvas):not(video){position:relative}`,
+      `.aspect-square:not(img):not(canvas):not(video)::before{content:"";display:block;padding-top:100%}`,
+      `.aspect-square:not(img):not(canvas):not(video)>:first-child{position:absolute;top:0;right:0;bottom:0;left:0}`,
+      `.aspect-square.p-1\\.5>:first-child{top:6px;right:6px;bottom:6px;left:6px;width:auto;height:auto}`
+    );
+  }
+  if (css.includes(".aspect-video")) {
+    parts.push(
+      `.aspect-video:not(img):not(canvas):not(video){position:relative}`,
+      `.aspect-video:not(img):not(canvas):not(video)::before{content:"";display:block;padding-top:56.25%}`,
+      `.aspect-video:not(img):not(canvas):not(video)>:first-child{position:absolute;top:0;right:0;bottom:0;left:0}`,
+      `.aspect-video.p-1\\.5>:first-child{top:6px;right:6px;bottom:6px;left:6px;width:auto;height:auto}`
+    );
+  }
+  if (parts.length === 0) return "";
+  return `@supports not (aspect-ratio:1/1){${parts.join("")}}`;
+}
+
 export function downlevelCssForCatalina(inputCss) {
   let css = inputCss;
 
-  // 1. Convert all oklch(...) literals to sRGB hex/rgba
+  // 1. Convert all oklch(...) and oklab(...) literals to sRGB hex/rgba
   css = css.replace(
-    /oklch\(\s*([0-9.]+%?)\s+([0-9.]+)\s+([0-9.]+)(?:\s*\/\s*([0-9.]+%?))?\s*\)/gi,
+    /oklch\(\s*([+-]?[0-9.]+%?)\s+([+-]?[0-9.]+)\s+([+-]?[0-9.]+)(?:\s*\/\s*([0-9.]+%?))?\s*\)/gi,
     (_m, l, c, h, a) => oklchToSrgb(l, c, h, a)
+  );
+  css = css.replace(
+    /oklab\(\s*([+-]?[0-9.]+%?)\s+([+-]?[0-9.]+)\s+([+-]?[0-9.]+)(?:\s*\/\s*([0-9.]+%?))?\s*\)/gi,
+    (_m, l, a, b, alpha) => oklabToSrgb(l, a, b, alpha)
   );
 
   // Collect resolved --color-* hex variables for color-mix() resolution
@@ -430,19 +588,56 @@ export function downlevelCssForCatalina(inputCss) {
     .replace(/,\s*::backdrop\b/g, "")
     .replace(/\b::backdrop\s*,/g, "");
 
-  // 6. Expand logical inset properties for Safari 13.0-14.0
-  css = css.replace(/(?<=[{;])\s*inset-inline\s*:\s*([^;{}]+)/g, (_m, val) => {
-    const v = val.trim();
-    return `left:${v};right:${v}`;
-  });
-  css = css.replace(/(?<=[{;])\s*inset-block\s*:\s*([^;{}]+)/g, (_m, val) => {
-    const v = val.trim();
-    return `top:${v};bottom:${v}`;
-  });
+  // 6. Expand logical inset, padding, margin, and border properties for Safari 13.0-14.0
+  css = css.replace(/(?<=[{;])\s*inset-inline-start\s*:\s*([^;{}]+)/g, (_m, val) => `left:${val.trim()}`);
+  css = css.replace(/(?<=[{;])\s*inset-inline-end\s*:\s*([^;{}]+)/g, (_m, val) => `right:${val.trim()}`);
+  css = css.replace(/(?<=[{;])\s*inset-block-start\s*:\s*([^;{}]+)/g, (_m, val) => `top:${val.trim()}`);
+  css = css.replace(/(?<=[{;])\s*inset-block-end\s*:\s*([^;{}]+)/g, (_m, val) => `bottom:${val.trim()}`);
+  css = css.replace(/(?<=[{;])\s*inset-inline\s*:\s*([^;{}]+)/g, (_m, val) =>
+    expandAxisPair(val, "left", "right")
+  );
+  css = css.replace(/(?<=[{;])\s*inset-block\s*:\s*([^;{}]+)/g, (_m, val) =>
+    expandAxisPair(val, "top", "bottom")
+  );
   css = css.replace(/(?<=[{;])\s*inset\s*:\s*([^;{}]+)/g, (_m, val) => {
     const v = val.trim();
     return `top:${v};right:${v};bottom:${v};left:${v}`;
   });
+
+  css = css.replace(/(?<=[{;])\s*padding-inline-start\s*:\s*([^;{}]+)/g, (_m, val) => `padding-left:${val.trim()}`);
+  css = css.replace(/(?<=[{;])\s*padding-inline-end\s*:\s*([^;{}]+)/g, (_m, val) => `padding-right:${val.trim()}`);
+  css = css.replace(/(?<=[{;])\s*padding-block-start\s*:\s*([^;{}]+)/g, (_m, val) => `padding-top:${val.trim()}`);
+  css = css.replace(/(?<=[{;])\s*padding-block-end\s*:\s*([^;{}]+)/g, (_m, val) => `padding-bottom:${val.trim()}`);
+  css = css.replace(/(?<=[{;])\s*padding-inline\s*:\s*([^;{}]+)/g, (_m, val) =>
+    expandAxisPair(val, "padding-left", "padding-right")
+  );
+  css = css.replace(/(?<=[{;])\s*padding-block\s*:\s*([^;{}]+)/g, (_m, val) =>
+    expandAxisPair(val, "padding-top", "padding-bottom")
+  );
+
+  css = css.replace(/(?<=[{;])\s*margin-inline-start\s*:\s*([^;{}]+)/g, (_m, val) => `margin-left:${val.trim()}`);
+  css = css.replace(/(?<=[{;])\s*margin-inline-end\s*:\s*([^;{}]+)/g, (_m, val) => `margin-right:${val.trim()}`);
+  css = css.replace(/(?<=[{;])\s*margin-block-start\s*:\s*([^;{}]+)/g, (_m, val) => `margin-top:${val.trim()}`);
+  css = css.replace(/(?<=[{;])\s*margin-block-end\s*:\s*([^;{}]+)/g, (_m, val) => `margin-bottom:${val.trim()}`);
+  css = css.replace(/(?<=[{;])\s*margin-inline\s*:\s*([^;{}]+)/g, (_m, val) =>
+    expandAxisPair(val, "margin-left", "margin-right")
+  );
+  css = css.replace(/(?<=[{;])\s*margin-block\s*:\s*([^;{}]+)/g, (_m, val) =>
+    expandAxisPair(val, "margin-top", "margin-bottom")
+  );
+
+  css = css.replace(/(?<=[{;])\s*border-inline-start(-width|-style|-color)?\s*:\s*([^;{}]+)/g, (_m, sub, val) =>
+    `border-left${sub || ""}:${val.trim()}`
+  );
+  css = css.replace(/(?<=[{;])\s*border-inline-end(-width|-style|-color)?\s*:\s*([^;{}]+)/g, (_m, sub, val) =>
+    `border-right${sub || ""}:${val.trim()}`
+  );
+  css = css.replace(/(?<=[{;])\s*border-block-start(-width|-style|-color)?\s*:\s*([^;{}]+)/g, (_m, sub, val) =>
+    `border-top${sub || ""}:${val.trim()}`
+  );
+  css = css.replace(/(?<=[{;])\s*border-block-end(-width|-style|-color)?\s*:\s*([^;{}]+)/g, (_m, sub, val) =>
+    `border-bottom${sub || ""}:${val.trim()}`
+  );
 
   // 7. Convert individual CSS `translate:` and `scale:` properties to classic `transform:` (Safari 13.0+)
   const COMBINED_TW_TRANSFORM =
@@ -463,6 +658,13 @@ export function downlevelCssForCatalina(inputCss) {
 
   // 8. Unwrap :where(...) and :is(...) selectors for Safari 13.0-13.1
   css = unwrapWhereAndIs(css);
+
+  // 9. Flatten nested calc(calc(...) ...) expressions for CSS Values 3 compatibility
+  css = flattenNestedCalc(css);
+
+  // 10. Append guarded Safari 13-14.0 fallbacks for flexbox `gap` and `aspect-ratio`
+  css += buildCatalinaFlexGapPolyfill(css);
+  css += buildCatalinaAspectRatioPolyfill(css);
 
   return css;
 }

@@ -411,6 +411,12 @@ async fn do_download(
         }
     };
 
+    // Normalize YouTube DASH fMP4 `moov` header durations in-place (exact byte length preserved)
+    // so Apple AVFoundation on macOS Catalina does not double song duration with a silent 2nd half.
+    if ext == "m4a" || ext == "mp4" {
+        let _ = patch_local_fmp4_file_in_place(&part_path).await;
+    }
+
     tokio::fs::rename(&part_path, &final_path)
         .await
         .map_err(|e| format!("finalize cache file failed: {e}"))?;
@@ -471,7 +477,7 @@ async fn handle_stream(
         }
     }
 
-    // 2. Otherwise stream through from upstream CDN with bounded 2 MB Range chunks
+    // 2. Otherwise stream through from upstream CDN with bounded Range chunks
     let upstream = match state.resolver.resolve_upstream(&video_id, false).await {
         Ok(u) => u,
         Err(err) => {
@@ -481,9 +487,10 @@ async fn handle_stream(
         }
     };
 
-    let effective_range = range_header
-        .as_deref()
-        .map(|r| bound_upstream_range(r, YOUTUBE_VIDEO_RANGE_CHUNK_BYTES));
+    let mut effective_mime = upstream.mime_type.clone();
+    let is_mp4 = effective_mime.to_ascii_lowercase().contains("mp4");
+    let (effective_range, drop_prefix) =
+        compute_upstream_range_for_fmp4(range_header.as_deref(), YOUTUBE_VIDEO_RANGE_CHUNK_BYTES, is_mp4);
 
     let resp = match send_media_request(&state.http, &upstream.url, &upstream.headers, effective_range.as_deref()).await {
         Ok(r) if r.status().is_success() || r.status() == StatusCode::PARTIAL_CONTENT => r,
@@ -492,6 +499,7 @@ async fn handle_stream(
             let Ok(fresh) = state.resolver.resolve_upstream(&video_id, true).await else {
                 return (StatusCode::BAD_GATEWAY, "Failed refreshing audio stream").into_response();
             };
+            effective_mime = fresh.mime_type.clone();
             match send_media_request(&state.http, &fresh.url, &fresh.headers, effective_range.as_deref()).await {
                 Ok(r2) => {
                     if !r2.status().is_success() && r2.status() != StatusCode::PARTIAL_CONTENT {
@@ -508,32 +516,9 @@ async fn handle_stream(
         }
     };
 
-    let status = resp.status();
-    let content_type = resp
-        .headers()
-        .get(header::CONTENT_TYPE)
-        .cloned()
-        .unwrap_or_else(|| {
-            HeaderValue::from_str(&upstream.mime_type)
-                .unwrap_or_else(|_| HeaderValue::from_static("audio/webm"))
-        });
-
-    let mut builder = Response::builder()
-        .status(status)
-        .header(header::CONTENT_TYPE, content_type)
-        .header(header::ACCEPT_RANGES, "bytes");
-
-    if let Some(cl) = resp.headers().get(header::CONTENT_LENGTH) {
-        builder = builder.header(header::CONTENT_LENGTH, cl);
-    }
-    if let Some(cr) = resp.headers().get(header::CONTENT_RANGE) {
-        builder = builder.header(header::CONTENT_RANGE, cr);
-    }
-
-    let body = Body::from_stream(resp.bytes_stream());
-    builder
-        .body(body)
-        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+    let should_patch = effective_mime.to_ascii_lowercase().contains("mp4")
+        && should_patch_fmp4_range(range_header.as_deref());
+    proxy_upstream_media_response(resp, &effective_mime, "audio/webm", drop_prefix, should_patch).await
 }
 
 async fn handle_video_stream(
@@ -571,9 +556,10 @@ async fn handle_video_stream(
     } else {
         YOUTUBE_VIDEO_RANGE_CHUNK_BYTES
     };
-    let effective_range = range_header
-        .as_deref()
-        .map(|r| bound_upstream_range(r, chunk_cap));
+    let mut effective_mime = upstream.mime_type.clone();
+    let is_mp4 = effective_mime.to_ascii_lowercase().contains("mp4");
+    let (effective_range, drop_prefix) =
+        compute_upstream_range_for_fmp4(range_header.as_deref(), chunk_cap, is_mp4);
 
     let resp = match send_media_request(&state.http, &upstream.url, &upstream.headers, effective_range.as_deref()).await {
         Ok(r) if r.status().is_success() || r.status() == StatusCode::PARTIAL_CONTENT => r,
@@ -582,6 +568,7 @@ async fn handle_video_stream(
             let Ok(fresh) = state.resolver.resolve_video_by_id(&video_id, max_height, true).await else {
                 return (StatusCode::BAD_GATEWAY, "Failed refreshing video stream").into_response();
             };
+            effective_mime = fresh.mime_type.clone();
             match send_media_request(&state.http, &fresh.url, &fresh.headers, effective_range.as_deref()).await {
                 Ok(r2) => {
                     if !r2.status().is_success() && r2.status() != StatusCode::PARTIAL_CONTENT {
@@ -598,31 +585,137 @@ async fn handle_video_stream(
         }
     };
 
+    let should_patch = effective_mime.to_ascii_lowercase().contains("mp4")
+        && should_patch_fmp4_range(range_header.as_deref());
+    proxy_upstream_media_response(resp, &effective_mime, "video/mp4", drop_prefix, should_patch).await
+}
+
+async fn proxy_upstream_media_response(
+    resp: reqwest::Response,
+    upstream_mime: &str,
+    default_mime: &'static str,
+    drop_prefix: usize,
+    should_patch_fmp4: bool,
+) -> Response {
     let status = resp.status();
     let content_type = resp
         .headers()
         .get(header::CONTENT_TYPE)
         .cloned()
         .unwrap_or_else(|| {
-            HeaderValue::from_str(&upstream.mime_type)
-                .unwrap_or_else(|_| HeaderValue::from_static("video/mp4"))
+            HeaderValue::from_str(upstream_mime)
+                .unwrap_or_else(|_| HeaderValue::from_static(default_mime))
         });
+
+    let orig_cl = resp
+        .headers()
+        .get(header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.parse::<u64>().ok());
+    let orig_cr = resp
+        .headers()
+        .get(header::CONTENT_RANGE)
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.to_string());
+
+    if !should_patch_fmp4 || (!status.is_success() && status != StatusCode::PARTIAL_CONTENT) {
+        let mut builder = Response::builder()
+            .status(status)
+            .header(header::CONTENT_TYPE, content_type)
+            .header(header::ACCEPT_RANGES, "bytes");
+        if let Some(cl) = orig_cl {
+            builder = builder.header(header::CONTENT_LENGTH, cl.to_string());
+        }
+        if let Some(cr) = orig_cr {
+            builder = builder.header(header::CONTENT_RANGE, cr);
+        }
+        return builder
+            .body(Body::from_stream(resp.bytes_stream()))
+            .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
+    }
+
+    // Buffer only the tiny fMP4 header prefix (typically ~723 bytes on YouTube itag 140),
+    // patch `moov` durations in-place without changing byte length, then stream the rest.
+    const MAX_PREFIX_BUF: usize = 64 * 1024;
+    let mut upstream_stream = resp.bytes_stream();
+    let mut prefix: Vec<u8> = Vec::with_capacity(4096);
+    while prefix.len() < MAX_PREFIX_BUF {
+        match scan_and_patch_fmp4_moov(&mut prefix) {
+            MoovPatchStatus::NotMp4 | MoovPatchStatus::Done { .. } => break,
+            MoovPatchStatus::NeedMoreBytes(_) => match upstream_stream.next().await {
+                Some(Ok(chunk)) => prefix.extend_from_slice(&chunk),
+                Some(Err(err)) => {
+                    warn!("Upstream fMP4 prefix read failed: {err}");
+                    return StatusCode::BAD_GATEWAY.into_response();
+                }
+                None => {
+                    let _ = scan_and_patch_fmp4_moov(&mut prefix);
+                    break;
+                }
+            },
+        }
+    }
+
+    // When the upstream Range was shifted back to byte 0 (`drop_prefix > 0`), ensure we
+    // consume at least `drop_prefix` bytes even if `moov` ended earlier in a small chunk.
+    while drop_prefix > 0 && prefix.len() < drop_prefix && prefix.len() < MAX_PREFIX_BUF {
+        match upstream_stream.next().await {
+            Some(Ok(chunk)) => prefix.extend_from_slice(&chunk),
+            Some(Err(err)) => {
+                warn!("Upstream fMP4 drop_prefix drain failed: {err}");
+                return StatusCode::BAD_GATEWAY.into_response();
+            }
+            None => break,
+        }
+    }
+
+    let trimmed_prefix = if drop_prefix > 0 {
+        if drop_prefix < prefix.len() {
+            prefix.split_off(drop_prefix)
+        } else {
+            Vec::new()
+        }
+    } else {
+        prefix
+    };
 
     let mut builder = Response::builder()
         .status(status)
         .header(header::CONTENT_TYPE, content_type)
         .header(header::ACCEPT_RANGES, "bytes");
 
-    if let Some(cl) = resp.headers().get(header::CONTENT_LENGTH) {
-        builder = builder.header(header::CONTENT_LENGTH, cl);
-    }
-    if let Some(cr) = resp.headers().get(header::CONTENT_RANGE) {
-        builder = builder.header(header::CONTENT_RANGE, cr);
+    if drop_prefix > 0 {
+        let drop_u64 = drop_prefix as u64;
+        if let Some(ref cr_str) = orig_cr {
+            if let Some((orig_start, orig_end, total)) = parse_content_range(cr_str) {
+                let adj_start = orig_start.saturating_add(drop_u64).min(orig_end);
+                let adj_len = orig_end.saturating_sub(adj_start) + 1;
+                builder = builder
+                    .header(header::CONTENT_LENGTH, adj_len.to_string())
+                    .header(
+                        header::CONTENT_RANGE,
+                        format!("bytes {adj_start}-{orig_end}/{total}"),
+                    );
+            }
+        } else if let Some(cl) = orig_cl {
+            let adj_len = cl.saturating_sub(drop_u64);
+            builder = builder.header(header::CONTENT_LENGTH, adj_len.to_string());
+        }
+    } else {
+        if let Some(cl) = orig_cl {
+            builder = builder.header(header::CONTENT_LENGTH, cl.to_string());
+        }
+        if let Some(cr) = orig_cr {
+            builder = builder.header(header::CONTENT_RANGE, cr);
+        }
     }
 
-    let body = Body::from_stream(resp.bytes_stream());
+    let head = futures_util::stream::once(async move {
+        Ok::<bytes::Bytes, reqwest::Error>(bytes::Bytes::from(trimmed_prefix))
+    });
+    let combined = head.chain(upstream_stream);
     builder
-        .body(body)
+        .body(Body::from_stream(combined))
         .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
 }
 
@@ -638,25 +731,12 @@ async fn serve_local_file(path: &Path, mime_type: &str, range_header: Option<&st
         return StatusCode::NOT_FOUND.into_response();
     }
 
-    if let Some(rng) = range_header {
-        if let Some((start, end)) = parse_byte_range(rng, total_size) {
-            let chunk_len = end - start + 1;
-            if file.seek(SeekFrom::Start(start)).await.is_err() {
-                return StatusCode::INTERNAL_SERVER_ERROR.into_response();
-            }
-            let limited = file.take(chunk_len);
-            let stream = tokio_util_reader_stream(limited);
-            return Response::builder()
-                .status(StatusCode::PARTIAL_CONTENT)
-                .header(header::CONTENT_TYPE, mime_type)
-                .header(header::ACCEPT_RANGES, "bytes")
-                .header(header::CONTENT_LENGTH, chunk_len.to_string())
-                .header(
-                    header::CONTENT_RANGE,
-                    format!("bytes {start}-{end}/{total_size}"),
-                )
-                .body(Body::from_stream(stream))
-                .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
+    // Read and patch fMP4 `moov` header on-the-fly for existing cached `.m4a` files
+    // whenever the requested byte window overlaps the file's header region (< 64 KB).
+    let is_mp4 = mime_type.to_ascii_lowercase().contains("mp4");
+    let (start, end, is_partial) = if let Some(rng) = range_header {
+        if let Some((s, e)) = parse_byte_range(rng, total_size) {
+            (s, e, true)
         } else {
             return Response::builder()
                 .status(StatusCode::RANGE_NOT_SATISFIABLE)
@@ -664,14 +744,81 @@ async fn serve_local_file(path: &Path, mime_type: &str, range_header: Option<&st
                 .body(Body::empty())
                 .unwrap_or_else(|_| StatusCode::RANGE_NOT_SATISFIABLE.into_response());
         }
+    } else {
+        (0, total_size - 1, false)
+    };
+
+    let chunk_len = end - start + 1;
+    let mut patched_head: Option<Vec<u8>> = None;
+    let mut tail_seek = start;
+    let mut tail_len = chunk_len;
+
+    if is_mp4 && start < 65536 && end >= 8 {
+        let head_cap = (total_size as usize).min(64 * 1024);
+        let mut head_buf = vec![0u8; head_cap];
+        let mut read_total = 0usize;
+        while read_total < head_cap {
+            match file.read(&mut head_buf[read_total..]).await {
+                Ok(0) => break,
+                Ok(n) => read_total += n,
+                Err(_) => break,
+            }
+        }
+        head_buf.truncate(read_total);
+        if let MoovPatchStatus::Done { patched: true, .. } =
+            scan_and_patch_fmp4_moov(&mut head_buf)
+        {
+            let s_usize = start as usize;
+            let e_excl = ((end + 1) as usize).min(head_buf.len());
+            if s_usize < e_excl {
+                let slice = head_buf[s_usize..e_excl].to_vec();
+                let served = slice.len() as u64;
+                patched_head = Some(slice);
+                tail_seek = start + served;
+                tail_len = chunk_len.saturating_sub(served);
+            }
+        }
     }
 
-    let stream = tokio_util_reader_stream(file);
-    Response::builder()
-        .status(StatusCode::OK)
+    let mut builder = Response::builder()
+        .status(if is_partial {
+            StatusCode::PARTIAL_CONTENT
+        } else {
+            StatusCode::OK
+        })
         .header(header::CONTENT_TYPE, mime_type)
         .header(header::ACCEPT_RANGES, "bytes")
-        .header(header::CONTENT_LENGTH, total_size.to_string())
+        .header(header::CONTENT_LENGTH, chunk_len.to_string());
+    if is_partial {
+        builder = builder.header(
+            header::CONTENT_RANGE,
+            format!("bytes {start}-{end}/{total_size}"),
+        );
+    }
+
+    if let Some(head_bytes) = patched_head {
+        if tail_len == 0 {
+            return builder
+                .body(Body::from(head_bytes))
+                .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
+        }
+        if file.seek(SeekFrom::Start(tail_seek)).await.is_err() {
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        }
+        let head_stream = futures_util::stream::once(async move {
+            Ok::<bytes::Bytes, std::io::Error>(bytes::Bytes::from(head_bytes))
+        });
+        let tail_stream = tokio_util_reader_stream(file.take(tail_len));
+        return builder
+            .body(Body::from_stream(head_stream.chain(tail_stream)))
+            .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
+    }
+
+    if file.seek(SeekFrom::Start(start)).await.is_err() {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    }
+    let stream = tokio_util_reader_stream(file.take(chunk_len));
+    builder
         .body(Body::from_stream(stream))
         .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
 }
@@ -842,6 +989,377 @@ pub fn parse_content_range(header_val: &str) -> Option<(u64, u64, u64)> {
     Some((start, end, total))
 }
 
+/// Outcome of scanning an MP4 stream prefix for YouTube's non-standard fMP4 `moov` durations.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MoovPatchStatus {
+    /// Not an ISO BMFF / MP4 stream (e.g. WebM/Opus).
+    NotMp4,
+    /// Valid MP4 header seen, but the full `moov` box is not buffered yet.
+    NeedMoreBytes(usize),
+    /// `moov` box was inspected (and patched in-place if fragmented with empty `stbl`).
+    Done { patched: bool, moov_end: usize },
+}
+
+fn read_mp4_box_header(buf: &[u8], pos: usize) -> Option<(usize, usize, [u8; 4])> {
+    if pos + 8 > buf.len() {
+        return None;
+    }
+    let raw_sz = u32::from_be_bytes([buf[pos], buf[pos + 1], buf[pos + 2], buf[pos + 3]]) as u64;
+    let typ = [buf[pos + 4], buf[pos + 5], buf[pos + 6], buf[pos + 7]];
+    if raw_sz == 1 {
+        if pos + 16 > buf.len() {
+            return None;
+        }
+        let ext_sz = u64::from_be_bytes([
+            buf[pos + 8],
+            buf[pos + 9],
+            buf[pos + 10],
+            buf[pos + 11],
+            buf[pos + 12],
+            buf[pos + 13],
+            buf[pos + 14],
+            buf[pos + 15],
+        ]);
+        if ext_sz < 16 {
+            return None;
+        }
+        Some((usize::try_from(ext_sz).ok()?, 16, typ))
+    } else if raw_sz >= 8 {
+        Some((raw_sz as usize, 8, typ))
+    } else {
+        None
+    }
+}
+
+fn trak_has_empty_sample_table(trak_body: &[u8]) -> bool {
+    let mut pos = 0;
+    while let Some((sz, hdr, typ)) = read_mp4_box_header(trak_body, pos) {
+        if pos + sz > trak_body.len() {
+            break;
+        }
+        if &typ == b"mdia" {
+            let mdia = &trak_body[pos + hdr..pos + sz];
+            let mut mpos = 0;
+            while let Some((msz, mhdr, mtyp)) = read_mp4_box_header(mdia, mpos) {
+                if mpos + msz > mdia.len() {
+                    break;
+                }
+                if &mtyp == b"minf" {
+                    let minf = &mdia[mpos + mhdr..mpos + msz];
+                    let mut ipos = 0;
+                    while let Some((isz, ihdr, ityp)) = read_mp4_box_header(minf, ipos) {
+                        if ipos + isz > minf.len() {
+                            break;
+                        }
+                        if &ityp == b"stbl" {
+                            let stbl = &minf[ipos + ihdr..ipos + isz];
+                            let mut spos = 0;
+                            let mut saw_stsz = false;
+                            let mut empty_stsz = false;
+                            let mut saw_stts = false;
+                            let mut empty_stts = false;
+                            while let Some((ssz, shdr, styp)) = read_mp4_box_header(stbl, spos) {
+                                if spos + ssz > stbl.len() {
+                                    break;
+                                }
+                                let body = &stbl[spos + shdr..spos + ssz];
+                                if &styp == b"stsz" && body.len() >= 12 {
+                                    saw_stsz = true;
+                                    let count = u32::from_be_bytes([
+                                        body[8], body[9], body[10], body[11],
+                                    ]);
+                                    empty_stsz = count == 0;
+                                } else if &styp == b"stts" && body.len() >= 8 {
+                                    saw_stts = true;
+                                    let entries = u32::from_be_bytes([
+                                        body[4], body[5], body[6], body[7],
+                                    ]);
+                                    empty_stts = entries == 0;
+                                }
+                                spos += ssz;
+                            }
+                            return (saw_stsz && empty_stsz) || (!saw_stsz && saw_stts && empty_stts);
+                        }
+                        ipos += isz;
+                    }
+                }
+                mpos += msz;
+            }
+        }
+        pos += sz;
+    }
+    false
+}
+
+fn zero_fullbox_duration(body: &mut [u8], v0_off: usize, v1_off: usize) -> bool {
+    if body.is_empty() {
+        return false;
+    }
+    let version = body[0];
+    if version == 0 && body.len() >= v0_off + 4 {
+        let slice = &mut body[v0_off..v0_off + 4];
+        if slice.iter().any(|&b| b != 0) {
+            slice.fill(0);
+            return true;
+        }
+    } else if version == 1 && body.len() >= v1_off + 8 {
+        let slice = &mut body[v1_off..v1_off + 8];
+        if slice.iter().any(|&b| b != 0) {
+            slice.fill(0);
+            return true;
+        }
+    }
+    false
+}
+
+/// Fixes YouTube DASH fragmented MP4 (`itag 140` AAC / `itag 13x` H.264) streams in-place.
+///
+/// YouTube writes the full song duration into `moov -> mvhd/tkhd/mdhd` even though `stbl`
+/// contains zero samples and all media lives in `moof`/`mdat` fragments (`mvex` present).
+/// Apple AVFoundation on macOS Catalina (10.15) adds `moov` duration + `moof` fragment
+/// duration, making tracks report 2.0x length with the second half completely silent.
+/// Zeroing `mvhd`/`tkhd`/`mdhd` durations per ISO/IEC 14496-12 preserves exact byte length
+/// and restores exact track duration without touching progressive non-fragmented MP4 files.
+pub fn scan_and_patch_fmp4_moov(buf: &mut [u8]) -> MoovPatchStatus {
+    if buf.len() < 8 {
+        return MoovPatchStatus::NeedMoreBytes(8);
+    }
+    let Some((first_sz, _, first_typ)) = read_mp4_box_header(buf, 0) else {
+        return MoovPatchStatus::NotMp4;
+    };
+    if &first_typ != b"ftyp" || first_sz > 1024 {
+        return MoovPatchStatus::NotMp4;
+    }
+
+    let mut pos = 0usize;
+    while pos < buf.len() {
+        if pos + 8 > buf.len() {
+            return MoovPatchStatus::NeedMoreBytes(pos + 8);
+        }
+        let Some((sz, hdr, typ)) = read_mp4_box_header(buf, pos) else {
+            return MoovPatchStatus::NotMp4;
+        };
+        let box_end = match pos.checked_add(sz) {
+            Some(e) => e,
+            None => return MoovPatchStatus::NotMp4,
+        };
+
+        if &typ == b"moov" {
+            if box_end > buf.len() {
+                if box_end > 256 * 1024 {
+                    return MoovPatchStatus::Done {
+                        patched: false,
+                        moov_end: buf.len(),
+                    };
+                }
+                return MoovPatchStatus::NeedMoreBytes(box_end);
+            }
+
+            let moov_body = &mut buf[pos + hdr..box_end];
+            // First pass: confirm this is a fragmented MP4 (`mvex` present, every `trak` has 0 samples in `stbl`)
+            let mut has_mvex = false;
+            let mut trak_count = 0usize;
+            let mut all_traks_empty = true;
+            let mut cpos = 0usize;
+            while let Some((csz, chdr, ctyp)) = read_mp4_box_header(moov_body, cpos) {
+                if cpos + csz > moov_body.len() {
+                    break;
+                }
+                if &ctyp == b"mvex" {
+                    has_mvex = true;
+                } else if &ctyp == b"trak" {
+                    trak_count += 1;
+                    if !trak_has_empty_sample_table(&moov_body[cpos + chdr..cpos + csz]) {
+                        all_traks_empty = false;
+                    }
+                }
+                cpos += csz;
+            }
+
+            if !(has_mvex && trak_count > 0 && all_traks_empty) {
+                return MoovPatchStatus::Done {
+                    patched: false,
+                    moov_end: box_end,
+                };
+            }
+
+            // Second pass: zero `mvhd`, `tkhd`, `mdhd`, and single-entry `elst` durations in-place
+            let mut patched = false;
+            let mut p = 0usize;
+            while let Some((csz, chdr, ctyp)) = read_mp4_box_header(moov_body, p) {
+                if p + csz > moov_body.len() {
+                    break;
+                }
+                let child = &mut moov_body[p + chdr..p + csz];
+                if &ctyp == b"mvhd" {
+                    patched |= zero_fullbox_duration(child, 16, 24);
+                } else if &ctyp == b"trak" {
+                    let mut tp = 0usize;
+                    while let Some((tsz, thdr, ttyp)) = read_mp4_box_header(child, tp) {
+                        if tp + tsz > child.len() {
+                            break;
+                        }
+                        let tchild = &mut child[tp + thdr..tp + tsz];
+                        if &ttyp == b"tkhd" {
+                            patched |= zero_fullbox_duration(tchild, 20, 28);
+                        } else if &ttyp == b"mdia" {
+                            let mut mp = 0usize;
+                            while let Some((msz, mhdr, mtyp)) = read_mp4_box_header(tchild, mp) {
+                                if mp + msz > tchild.len() {
+                                    break;
+                                }
+                                if &mtyp == b"mdhd" {
+                                    patched |= zero_fullbox_duration(
+                                        &mut tchild[mp + mhdr..mp + msz],
+                                        16,
+                                        24,
+                                    );
+                                }
+                                mp += msz;
+                            }
+                        } else if &ttyp == b"edts" {
+                            let mut ep = 0usize;
+                            while let Some((esz, ehdr, etyp)) = read_mp4_box_header(tchild, ep) {
+                                if ep + esz > tchild.len() {
+                                    break;
+                                }
+                                if &etyp == b"elst" {
+                                    let ebody = &mut tchild[ep + ehdr..ep + esz];
+                                    if ebody.len() >= 8 {
+                                        let entries = u32::from_be_bytes([
+                                            ebody[4], ebody[5], ebody[6], ebody[7],
+                                        ]);
+                                        if entries == 1 {
+                                            patched |= zero_fullbox_duration(ebody, 8, 8);
+                                        }
+                                    }
+                                }
+                                ep += esz;
+                            }
+                        }
+                        tp += tsz;
+                    }
+                }
+                p += csz;
+            }
+
+            return MoovPatchStatus::Done {
+                patched,
+                moov_end: box_end,
+            };
+        }
+
+        if &typ == b"mdat" || &typ == b"moof" {
+            return MoovPatchStatus::Done {
+                patched: false,
+                moov_end: pos,
+            };
+        }
+
+        pos = box_end;
+    }
+
+    MoovPatchStatus::NeedMoreBytes(pos + 8)
+}
+
+async fn patch_local_fmp4_file_in_place(path: &Path) -> Result<bool, std::io::Error> {
+    let mut file = tokio::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(path)
+        .await?;
+    let total = file.metadata().await?.len();
+    if total < 24 {
+        return Ok(false);
+    }
+    let cap = (total as usize).min(64 * 1024);
+    let mut buf = vec![0u8; cap];
+    let mut n_read = 0usize;
+    while n_read < cap {
+        let n = file.read(&mut buf[n_read..]).await?;
+        if n == 0 {
+            break;
+        }
+        n_read += n;
+    }
+    buf.truncate(n_read);
+
+    if let MoovPatchStatus::Done {
+        patched: true,
+        moov_end,
+    } = scan_and_patch_fmp4_moov(&mut buf)
+    {
+        file.seek(SeekFrom::Start(0)).await?;
+        file.write_all(&buf[..moov_end]).await?;
+        file.flush().await?;
+        return Ok(true);
+    }
+    Ok(false)
+}
+
+fn should_patch_fmp4_range(range_header: Option<&str>) -> bool {
+    let Some(hdr) = range_header else {
+        return true;
+    };
+    let Some(spec) = hdr.strip_prefix("bytes=") else {
+        return true;
+    };
+    let first = spec.split(',').next().unwrap_or("").trim();
+    let Some((start_s, end_s)) = first.split_once('-') else {
+        return false;
+    };
+    if start_s.is_empty() {
+        return false; // Suffix range (`bytes=-500`) never touches `moov`
+    }
+    let Ok(start) = start_s.parse::<u64>() else {
+        return false;
+    };
+    if start >= 4096 {
+        return false;
+    }
+    // Skip Safari's tiny 2-byte `bytes=0-1` probe (touches only bytes 0..=1 of `ftyp`)
+    if let Ok(end) = end_s.parse::<u64>() {
+        if end < 8 {
+            return false;
+        }
+    }
+    true
+}
+
+/// Computes the upstream Range header and how many leading bytes to drop if a client
+/// requested a mid-`moov` byte range (`0 < start < 4096`), so the proxy can patch `moov`
+/// starting from byte 0 and still return the exact requested byte slice.
+pub fn compute_upstream_range_for_fmp4(
+    range_header: Option<&str>,
+    chunk_bytes: u64,
+    is_mp4: bool,
+) -> (Option<String>, usize) {
+    let Some(rng) = range_header else {
+        return (None, 0);
+    };
+    if is_mp4 {
+        if let Some(spec) = rng.strip_prefix("bytes=") {
+            let first = spec.split(',').next().unwrap_or("").trim();
+            if let Some((start_s, end_s)) = first.split_once('-') {
+                if let Ok(start) = start_s.parse::<u64>() {
+                    if start > 0 && start < 4096 {
+                        let rewritten = if end_s.is_empty() {
+                            format!("bytes=0-{}", chunk_bytes.max(64 * 1024) - 1)
+                        } else if let Ok(end) = end_s.parse::<u64>() {
+                            let capped = end.min(chunk_bytes.max(64 * 1024) - 1);
+                            format!("bytes=0-{capped}")
+                        } else {
+                            bound_upstream_range(rng, chunk_bytes)
+                        };
+                        return (Some(rewritten), start as usize);
+                    }
+                }
+            }
+        }
+    }
+    (Some(bound_upstream_range(rng, chunk_bytes)), 0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -919,5 +1437,160 @@ mod tests {
         } else {
             assert!(!has_vite, "release builds must not allow localhost:1420");
         }
+    }
+
+    fn mp4_box(typ: &[u8; 4], body: &[u8]) -> Vec<u8> {
+        let mut out = Vec::with_capacity(8 + body.len());
+        out.extend_from_slice(&((8 + body.len()) as u32).to_be_bytes());
+        out.extend_from_slice(typ);
+        out.extend_from_slice(body);
+        out
+    }
+
+    fn build_synthetic_mp4(with_mvex: bool, stsz_samples: u32, dur_v0: u32) -> Vec<u8> {
+        let ftyp = mp4_box(b"ftyp", b"dash\0\0\0\0iso6mp41");
+
+        let mut mvhd_body = vec![0u8; 100];
+        mvhd_body[12..16].copy_from_slice(&44100u32.to_be_bytes());
+        mvhd_body[16..20].copy_from_slice(&dur_v0.to_be_bytes());
+        let mvhd = mp4_box(b"mvhd", &mvhd_body);
+
+        let mut tkhd_body = vec![0u8; 84];
+        tkhd_body[20..24].copy_from_slice(&dur_v0.to_be_bytes());
+        let tkhd = mp4_box(b"tkhd", &tkhd_body);
+
+        let mut mdhd_body = vec![0u8; 24];
+        mdhd_body[12..16].copy_from_slice(&44100u32.to_be_bytes());
+        mdhd_body[16..20].copy_from_slice(&dur_v0.to_be_bytes());
+        let mdhd = mp4_box(b"mdhd", &mdhd_body);
+
+        let mut stsz_body = vec![0u8; 12];
+        stsz_body[8..12].copy_from_slice(&stsz_samples.to_be_bytes());
+        let stsz = mp4_box(b"stsz", &stsz_body);
+        let stts = mp4_box(b"stts", &[0u8; 8]);
+        let stbl = mp4_box(b"stbl", &[stts, stsz].concat());
+        let minf = mp4_box(b"minf", &stbl);
+        let mdia = mp4_box(b"mdia", &[mdhd, minf].concat());
+        let trak = mp4_box(b"trak", &[tkhd, mdia].concat());
+
+        let mut moov_children = Vec::new();
+        moov_children.extend_from_slice(&mvhd);
+        if with_mvex {
+            let trex = mp4_box(b"trex", &[0u8; 24]);
+            moov_children.extend_from_slice(&mp4_box(b"mvex", &trex));
+        }
+        moov_children.extend_from_slice(&trak);
+        let moov = mp4_box(b"moov", &moov_children);
+        let sidx = mp4_box(b"sidx", &[0u8; 32]);
+
+        [ftyp, moov, sidx].concat()
+    }
+
+    #[test]
+    fn patches_youtube_fmp4_moov_durations_without_changing_size() {
+        let dur: u32 = 12_920_832; // Thunderstruck 292.989s @ 44100 Hz
+        let orig = build_synthetic_mp4(true, 0, dur);
+        let mut buf = orig.clone();
+
+        let status = scan_and_patch_fmp4_moov(&mut buf);
+        assert!(matches!(status, MoovPatchStatus::Done { patched: true, .. }));
+        assert_eq!(buf.len(), orig.len(), "byte length must remain identical");
+
+        // Verify all 3 non-zero duration fields were zeroed, leaving zero occurrences of `dur`
+        let needle = dur.to_be_bytes();
+        assert!(orig.windows(4).any(|w| w == needle));
+        assert!(
+            !buf.windows(4).any(|w| w == needle),
+            "all moov mvhd/tkhd/mdhd durations must be zeroed in fragmented MP4"
+        );
+
+        // Idempotent on second scan
+        assert!(matches!(
+            scan_and_patch_fmp4_moov(&mut buf),
+            MoovPatchStatus::Done { patched: false, .. }
+        ));
+    }
+
+    #[test]
+    fn leaves_progressive_mp4_and_webm_untouched() {
+        let dur: u32 = 12_920_832;
+        let orig_prog = build_synthetic_mp4(false, 12618, dur);
+        let mut prog = orig_prog.clone();
+        assert!(matches!(
+            scan_and_patch_fmp4_moov(&mut prog),
+            MoovPatchStatus::Done { patched: false, .. }
+        ));
+        assert_eq!(prog, orig_prog);
+
+        let mut webm = vec![0x1A, 0x45, 0xDF, 0xA3, 0x9F, 0x42, 0x86, 0x81, 0x01];
+        assert_eq!(scan_and_patch_fmp4_moov(&mut webm), MoovPatchStatus::NotMp4);
+
+        let mut partial = build_synthetic_mp4(true, 0, dur);
+        partial.truncate(40);
+        assert!(matches!(
+            scan_and_patch_fmp4_moov(&mut partial),
+            MoovPatchStatus::NeedMoreBytes(_)
+        ));
+    }
+
+    #[test]
+    fn rewrites_mid_moov_range_requests_to_start_at_zero() {
+        let two_mb = 2 * 1024 * 1024;
+        assert_eq!(
+            compute_upstream_range_for_fmp4(Some("bytes=24-1023"), two_mb, true),
+            (Some("bytes=0-1023".to_string()), 24)
+        );
+        assert_eq!(
+            compute_upstream_range_for_fmp4(Some("bytes=0-65535"), two_mb, true),
+            (Some("bytes=0-65535".to_string()), 0)
+        );
+        assert_eq!(
+            compute_upstream_range_for_fmp4(Some("bytes=8192-"), two_mb, true),
+            (Some("bytes=8192-2105343".to_string()), 0)
+        );
+    }
+
+    #[test]
+    fn patches_version1_64bit_durations_and_single_entry_elst() {
+        let ftyp = mp4_box(b"ftyp", b"dash\0\0\0\0iso6mp41");
+        let dur_u64: u64 = 12_920_832;
+
+        let mut mvhd_v1 = vec![0u8; 112];
+        mvhd_v1[0] = 1;
+        mvhd_v1[20..24].copy_from_slice(&44100u32.to_be_bytes());
+        mvhd_v1[24..32].copy_from_slice(&dur_u64.to_be_bytes());
+        let mvhd = mp4_box(b"mvhd", &mvhd_v1);
+
+        let mut tkhd_v1 = vec![0u8; 96];
+        tkhd_v1[0] = 1;
+        tkhd_v1[28..36].copy_from_slice(&dur_u64.to_be_bytes());
+        let tkhd = mp4_box(b"tkhd", &tkhd_v1);
+
+        let mut mdhd_v1 = vec![0u8; 36];
+        mdhd_v1[0] = 1;
+        mdhd_v1[20..24].copy_from_slice(&44100u32.to_be_bytes());
+        mdhd_v1[24..32].copy_from_slice(&dur_u64.to_be_bytes());
+        let mdhd = mp4_box(b"mdhd", &mdhd_v1);
+
+        let mut elst_v0 = vec![0u8; 20];
+        elst_v0[4..8].copy_from_slice(&1u32.to_be_bytes());
+        elst_v0[8..12].copy_from_slice(&(dur_u64 as u32).to_be_bytes());
+        let edts = mp4_box(b"edts", &mp4_box(b"elst", &elst_v0));
+
+        let stbl = mp4_box(b"stbl", &[mp4_box(b"stts", &[0u8; 8]), mp4_box(b"stsz", &[0u8; 12])].concat());
+        let mdia = mp4_box(b"mdia", &[mdhd, mp4_box(b"minf", &stbl)].concat());
+        let trak = mp4_box(b"trak", &[tkhd, edts, mdia].concat());
+        let mvex = mp4_box(b"mvex", &mp4_box(b"trex", &[0u8; 24]));
+        let moov = mp4_box(b"moov", &[mvhd, mvex, trak].concat());
+
+        let mut buf = [ftyp, moov, mp4_box(b"sidx", &[0u8; 32])].concat();
+        let orig_len = buf.len();
+        assert!(matches!(
+            scan_and_patch_fmp4_moov(&mut buf),
+            MoovPatchStatus::Done { patched: true, .. }
+        ));
+        assert_eq!(buf.len(), orig_len);
+        assert!(!buf.windows(8).any(|w| w == dur_u64.to_be_bytes()));
+        assert!(!buf.windows(4).any(|w| w == (dur_u64 as u32).to_be_bytes()));
     }
 }
