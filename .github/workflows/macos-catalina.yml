@@ -8,7 +8,7 @@ on:
 
 jobs:
   build-catalina-x64:
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     env:
       MACOSX_DEPLOYMENT_TARGET: '10.15'
       VELUNE_CATALINA: '1'
@@ -32,7 +32,7 @@ jobs:
         uses: swatinem/rust-cache@v2
         with:
           workspaces: src-tauri -> target
-          key: catalina-10-15
+          key: catalina-10-15-intel
 
       - name: Install frontend dependencies
         run: npm ci
