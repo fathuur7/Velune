@@ -148,8 +148,44 @@ jobs:
               --latest=false || gh release upload "$TAG" release-assets/* --clobber
           fi
 
-  publish-ios-release:
+  build-ios-unsigned-fallback:
     needs: [build-ios-unsigned]
+    if: always() && needs.build-ios-unsigned.result != 'success'
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.35.7'
+          channel: 'stable'
+          cache: true
+      - run: flutter pub get
+      - run: flutter build ios --release --no-codesign
+      - name: Verify Info.plist and package unsigned IPA
+        run: |
+          set -euo pipefail
+          APP_PATH="build/ios/iphoneos/Runner.app"
+          if [ ! -d "$APP_PATH" ]; then
+            echo "Missing Runner.app bundle"
+            exit 1
+          fi
+          /usr/libexec/PlistBuddy -c 'Print :UIBackgroundModes' "$APP_PATH/Info.plist"
+          mkdir -p Payload dist-ios
+          cp -r "$APP_PATH" Payload/
+          zip -r -9 dist-ios/Onda-iOS-unsigned.ipa Payload
+          cd dist-ios
+          shasum -a 256 Onda-iOS-unsigned.ipa > Onda-iOS-unsigned.ipa.sha256.txt
+          ls -lh
+          cat Onda-iOS-unsigned.ipa.sha256.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Onda-iOS-Unsigned-IPA
+          path: dist-ios/*
+          retention-days: 30
+
+  publish-ios-release:
+    needs: [build-ios-unsigned, build-ios-unsigned-fallback]
+    if: always() && (needs.build-ios-unsigned.result == 'success' || needs.build-ios-unsigned-fallback.result == 'success')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
