@@ -4,7 +4,7 @@ import 'package:flutter/services.dart';
 /// Native Android Picture-in-Picture bridge (no-op on iOS/other platforms).
 class PipBridge {
   static const MethodChannel _channel =
-      MethodChannel('dev.velune.velune_mobile/pip');
+      MethodChannel('app.onda.music/pip');
 
   static void setOnPipChanged(void Function(bool isInPip) listener) {
     _channel.setMethodCallHandler((call) async {

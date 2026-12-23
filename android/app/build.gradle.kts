@@ -6,7 +6,7 @@ plugins {
 }
 
 android {
-    namespace = "dev.velune.velune_mobile"
+    namespace = "app.onda.music"
     compileSdk = 36
     ndkVersion = flutter.ndkVersion
 
@@ -20,7 +20,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "dev.velune.velune_mobile"
+        applicationId = "app.onda.music"
         minSdk = flutter.minSdkVersion
         targetSdk = 35
         versionCode = flutter.versionCode

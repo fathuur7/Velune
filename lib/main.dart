@@ -8,11 +8,15 @@ import 'services/audio_handler.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
+  await SystemChrome.setPreferredOrientations(const [
+    DeviceOrientation.portraitUp,
+  ]);
+
   SystemChrome.setSystemUIOverlayStyle(
     const SystemUiOverlayStyle(
       statusBarColor: Colors.transparent,
       statusBarIconBrightness: Brightness.light,
-      systemNavigationBarColor: Color(0xFF10100F),
+      systemNavigationBarColor: Color(0xFF080A0E),
       systemNavigationBarIconBrightness: Brightness.light,
     ),
   );

@@ -81,7 +81,7 @@ String buildSapisidHash(String sapisid, String origin, {int? unixTs}) {
 
 /// Persists YouTube Music session cookies securely in Android Keystore / iOS Keychain.
 class AuthStorageService {
-  static const String _sessionKey = 'velune_ytm_auth_session_v1';
+  static const String _sessionKey = 'onda_ytm_auth_session_v1';
 
   final FlutterSecureStorage _storage;
 

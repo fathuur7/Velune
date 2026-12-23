@@ -6,6 +6,7 @@ import '../../core/theme/velune_theme.dart';
 import '../../providers/browse_provider.dart';
 import '../../providers/settings_provider.dart';
 import '../widgets/media_card.dart';
+import '../widgets/onda_icons.dart';
 
 const List<(String, String)> _searchFilters = [
   ('all', 'All'),
@@ -70,112 +71,156 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     return SafeArea(
       bottom: false,
       child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
-            child: TextField(
-              controller: _ctrl,
-              textInputAction: TextInputAction.search,
-              onChanged: (v) {
-                setState(() {});
-                _onChanged(v);
-              },
-              onSubmitted: _submit,
-              decoration: InputDecoration(
-                hintText: 'Search songs, artists, albums, MV...',
-                hintStyle: const TextStyle(color: VeluneColors.ink3),
-                prefixIcon: const Icon(
-                  Icons.search_rounded,
-                  color: VeluneColors.ink2,
+            padding: const EdgeInsets.fromLTRB(18, 12, 18, 6),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'CATALOGUE LOOKUP',
+                  style: ondaMastheadStyle(
+                    fontSize: 9.5,
+                    color: palette.accent,
+                    letterSpacing: 2.2,
+                  ),
                 ),
-                suffixIcon: _ctrl.text.isNotEmpty
-                    ? IconButton(
-                        icon: const Icon(
-                          Icons.close_rounded,
-                          size: 19,
-                          color: VeluneColors.ink2,
-                        ),
-                        onPressed: () {
-                          _ctrl.clear();
-                          setState(() {});
-                          ref.read(searchProvider.notifier).clear();
-                        },
-                      )
-                    : null,
-                filled: true,
-                fillColor: VeluneColors.bgSurface,
-                contentPadding: const EdgeInsets.symmetric(vertical: 12),
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(14),
-                  borderSide: const BorderSide(color: VeluneColors.hairline),
+                const SizedBox(height: 6),
+                TextField(
+                  controller: _ctrl,
+                  textInputAction: TextInputAction.search,
+                  style: ondaEditorialStyle(
+                    fontSize: 22,
+                    fontWeight: FontWeight.w500,
+                    letterSpacing: -0.3,
+                  ),
+                  onChanged: (v) {
+                    setState(() {});
+                    _onChanged(v);
+                  },
+                  onSubmitted: _submit,
+                  decoration: InputDecoration(
+                    hintText: 'Tracks, artists, albums...',
+                    hintStyle: ondaEditorialStyle(
+                      fontSize: 22,
+                      color: VeluneColors.ink3,
+                      fontWeight: FontWeight.w500,
+                      fontStyle: FontStyle.italic,
+                    ),
+                    suffixIcon: _ctrl.text.isNotEmpty
+                        ? IconButton(
+                            icon: const Icon(
+                              Icons.close_rounded,
+                              size: 20,
+                              color: VeluneColors.ink2,
+                            ),
+                            onPressed: () {
+                              _ctrl.clear();
+                              setState(() {});
+                              ref.read(searchProvider.notifier).clear();
+                            },
+                          )
+                        : const Padding(
+                            padding: EdgeInsets.all(12),
+                            child: OndaIcon(
+                              OndaGlyph.search,
+                              color: VeluneColors.ink3,
+                              size: 20,
+                            ),
+                          ),
+                    filled: false,
+                    contentPadding: const EdgeInsets.symmetric(vertical: 10),
+                    border: const UnderlineInputBorder(
+                      borderSide: BorderSide(color: VeluneColors.hairline),
+                    ),
+                    enabledBorder: const UnderlineInputBorder(
+                      borderSide: BorderSide(color: VeluneColors.hairline),
+                    ),
+                    focusedBorder: UnderlineInputBorder(
+                      borderSide: BorderSide(color: palette.accent, width: 1.5),
+                    ),
+                  ),
                 ),
-                enabledBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(14),
-                  borderSide: const BorderSide(color: VeluneColors.hairline),
-                ),
-                focusedBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(14),
-                  borderSide: BorderSide(color: palette.pillBorder),
-                ),
-              ),
+              ],
             ),
           ),
+          // Editorial underline filter bar (matches Home mood strip)
           SizedBox(
             height: 44,
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+              padding: const EdgeInsets.symmetric(horizontal: 18),
               itemCount: _searchFilters.length,
-              separatorBuilder: (_, __) => const SizedBox(width: 8),
+              separatorBuilder: (_, __) => const SizedBox(width: 22),
               itemBuilder: (_, i) {
                 final (key, label) = _searchFilters[i];
                 final active = search.filter == key;
-                return ChoiceChip(
-                  label: Text(label),
-                  selected: active,
-                  showCheckmark: false,
-                  backgroundColor: VeluneColors.bgSurface,
-                  selectedColor: palette.pillBg,
-                  side: BorderSide(
-                    color: active ? palette.pillBorder : VeluneColors.hairline,
+                return GestureDetector(
+                  onTap: () => ref.read(searchProvider.notifier).setFilter(key),
+                  behavior: HitTestBehavior.opaque,
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Text(
+                        label,
+                        style: active
+                            ? ondaEditorialStyle(
+                                fontSize: 15,
+                                color: VeluneColors.ink1,
+                                fontStyle: FontStyle.italic,
+                              )
+                            : const TextStyle(
+                                color: VeluneColors.ink3,
+                                fontSize: 13,
+                                fontWeight: FontWeight.w500,
+                              ),
+                      ),
+                      const SizedBox(height: 3),
+                      AnimatedContainer(
+                        duration: const Duration(milliseconds: 200),
+                        width: active ? 16 : 0,
+                        height: 2,
+                        decoration: BoxDecoration(
+                          color: palette.accent,
+                          borderRadius: BorderRadius.circular(2),
+                        ),
+                      ),
+                    ],
                   ),
-                  labelStyle: TextStyle(
-                    color: active ? palette.accent : VeluneColors.ink2,
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w600,
-                  ),
-                  onSelected: (_) =>
-                      ref.read(searchProvider.notifier).setFilter(key),
                 );
               },
             ),
           ),
-          const SizedBox(height: 6),
+          const SizedBox(height: 8),
           Expanded(
-            child: _buildBody(context, search),
+            child: _buildBody(context, search, palette),
           ),
         ],
       ),
     );
   }
 
-  Widget _buildBody(BuildContext context, SearchState search) {
+  Widget _buildBody(
+    BuildContext context,
+    SearchState search,
+    TonalPalette palette,
+  ) {
     if (search.loading) {
-      return const Center(child: CircularProgressIndicator());
+      return Center(child: CircularProgressIndicator(color: palette.accent));
     }
 
-    // Live suggestions while typing
     if (search.suggestions.queries.isNotEmpty ||
         search.suggestions.items.isNotEmpty) {
       return ListView(
-        padding: const EdgeInsets.fromLTRB(12, 4, 12, 110),
+        padding: const EdgeInsets.fromLTRB(12, 4, 12, 180),
         children: [
           for (final q in search.suggestions.queries)
             ListTile(
               dense: true,
               leading: const Icon(
                 Icons.search_rounded,
-                size: 19,
+                size: 18,
                 color: VeluneColors.ink3,
               ),
               title: Text(q, style: const TextStyle(color: VeluneColors.ink1)),
@@ -229,19 +274,16 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
           padding: const EdgeInsets.all(32),
           child: Column(
             mainAxisSize: MainAxisSize.min,
-            children: const [
-              Icon(Icons.graphic_eq_rounded, size: 42, color: VeluneColors.ink3),
-              SizedBox(height: 12),
+            children: [
               Text(
-                'Search YouTube Music',
-                style: TextStyle(
-                  color: VeluneColors.ink1,
-                  fontSize: 16,
-                  fontWeight: FontWeight.w600,
+                'Find your next record',
+                style: ondaEditorialStyle(
+                  fontSize: 24,
+                  fontStyle: FontStyle.italic,
                 ),
               ),
-              SizedBox(height: 6),
-              Text(
+              const SizedBox(height: 8),
+              const Text(
                 'Tapping any song automatically queues similar tracks via Auto-Radio.',
                 textAlign: TextAlign.center,
                 style: TextStyle(color: VeluneColors.ink2, fontSize: 13),
@@ -254,13 +296,18 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
 
     return ListView.builder(
       controller: _scrollCtrl,
-      padding: const EdgeInsets.only(top: 6, bottom: 110),
+      padding: const EdgeInsets.only(top: 6, bottom: 180),
       itemCount: search.sections.length + (search.loadingMore ? 1 : 0),
       itemBuilder: (_, idx) {
         if (idx >= search.sections.length) {
-          return const Padding(
-            padding: EdgeInsets.symmetric(vertical: 18),
-            child: Center(child: CircularProgressIndicator(strokeWidth: 2)),
+          return Padding(
+            padding: const EdgeInsets.symmetric(vertical: 18),
+            child: Center(
+              child: CircularProgressIndicator(
+                strokeWidth: 2,
+                color: palette.accent,
+              ),
+            ),
           );
         }
         return ShelfSectionView(section: search.sections[idx]);

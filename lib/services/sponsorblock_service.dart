@@ -93,7 +93,7 @@ class SponsorBlockService {
           responseType: ResponseType.plain,
           receiveTimeout: const Duration(seconds: 6),
           sendTimeout: const Duration(seconds: 6),
-          headers: const {'User-Agent': 'VeluneMobile/0.1'},
+          headers: const {'User-Agent': 'OndaMobile/0.1'},
           validateStatus: (code) => code != null && code < 500,
         ),
       );

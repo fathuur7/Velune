@@ -1,4 +1,4 @@
-package dev.velune.velune_mobile
+package app.onda.music
 
 import android.app.PictureInPictureParams
 import android.content.pm.PackageManager
@@ -10,7 +10,7 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : AudioServiceActivity() {
-    private val pipChannelName = "dev.velune.velune_mobile/pip"
+    private val pipChannelName = "app.onda.music/pip"
     private var pipChannel: MethodChannel? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {

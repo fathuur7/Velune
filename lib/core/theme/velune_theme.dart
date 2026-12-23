@@ -1,26 +1,27 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
-/// Warm obsidian palette matching Velune Desktop (`src/index.css`).
+/// Onda editorial dark-paper palette with high-contrast serif/mono typography
+/// and dynamic album-cover tonal accenting.
 class VeluneColors {
-  static const Color bgBase = Color(0xFF0B0B0A);
-  static const Color bgRail = Color(0xFF0A0A0A);
-  static const Color bgMain = Color(0xFF0E0E0D);
-  static const Color bgDock = Color(0xFF10100F);
-  static const Color bgSurface = Color(0xFF151513);
-  static const Color bgElevated = Color(0xFF1D1D1A);
-  static const Color hairline = Color(0x0FFFFFFF); // rgba(255,255,255,0.06)
+  static const Color bgBase = Color(0xFF07090C);
+  static const Color bgRail = Color(0xFF0A0D12);
+  static const Color bgMain = Color(0xFF0C1016);
+  static const Color bgDock = Color(0xFF10141B);
+  static const Color bgSurface = Color(0xFF12171F);
+  static const Color bgElevated = Color(0xFF1A212C);
+  static const Color hairline = Color(0x18FFFFFF);
 
-  static const Color ink1 = Color(0xFFF5F5F4);
-  static const Color ink2 = Color(0xFFA3A099);
-  static const Color ink3 = Color(0xFF6C6963);
+  static const Color ink1 = Color(0xFFF5F3EE);
+  static const Color ink2 = Color(0xFF989FA9);
+  static const Color ink3 = Color(0xFF5D6572);
 
-  static const Color likePink = Color(0xFFF48EA6);
-  static const Color emerald = Color(0xFF00D492);
-  static const Color danger = Color(0xFFFF637E);
+  static const Color likePink = Color(0xFFF27D94);
+  static const Color emerald = Color(0xFF34D399);
+  static const Color danger = Color(0xFFFB7185);
 }
 
-/// Dynamic Material-You-style tonal palette extracted from current track artwork.
+/// Dynamic tonal palette extracted from current track artwork.
 class TonalPalette {
   final Color accent;
   final Color tonalHi;
@@ -34,16 +35,16 @@ class TonalPalette {
     required this.tonalLo,
   });
 
-  /// Velune default warm stone-olive tonal scheme when idle or dynamic theme is off.
+  /// Onda default warm copper-sand tonal scheme when idle or dynamic theme is off.
   static const TonalPalette defaultPalette = TonalPalette(
-    accent: Color(0xFFD8D1BE),
-    tonalHi: Color(0xFF2B2720),
-    tonalMid: Color(0xFF1E1B16),
-    tonalLo: Color(0xFF100E0C),
+    accent: Color(0xFFE6A478),
+    tonalHi: Color(0xFF261E1A),
+    tonalMid: Color(0xFF141820),
+    tonalLo: Color(0xFF07090C),
   );
 
-  Color get pillBg => accent.withValues(alpha: 0.15);
-  Color get pillBorder => accent.withValues(alpha: 0.26);
+  Color get pillBg => accent.withValues(alpha: 0.16);
+  Color get pillBorder => accent.withValues(alpha: 0.28);
 
   static TonalPalette lerp(TonalPalette a, TonalPalette b, double t) {
     return TonalPalette(
@@ -67,11 +68,13 @@ class TonalPalette {
 }
 
 ThemeData buildVeluneTheme(TonalPalette palette) {
-  final baseText = GoogleFonts.dmSansTextTheme(ThemeData.dark().textTheme).apply(
+  final baseText =
+      GoogleFonts.plusJakartaSansTextTheme(ThemeData.dark().textTheme).apply(
     bodyColor: VeluneColors.ink1,
     displayColor: VeluneColors.ink1,
   );
-  final displayStyle = GoogleFonts.outfit(color: VeluneColors.ink1);
+  final editorial = GoogleFonts.fraunces(color: VeluneColors.ink1);
+  final displaySans = GoogleFonts.sora(color: VeluneColors.ink1);
 
   return ThemeData(
     useMaterial3: true,
@@ -80,17 +83,41 @@ ThemeData buildVeluneTheme(TonalPalette palette) {
     colorScheme: ColorScheme.dark(
       primary: palette.accent,
       onPrimary: VeluneColors.bgBase,
-      secondary: palette.accent.withValues(alpha: 0.8),
+      secondary: palette.accent.withValues(alpha: 0.82),
       surface: VeluneColors.bgSurface,
       onSurface: VeluneColors.ink1,
       error: VeluneColors.danger,
     ),
     textTheme: baseText.copyWith(
-      displayLarge: displayStyle.copyWith(fontSize: 32, fontWeight: FontWeight.w700),
-      displayMedium: displayStyle.copyWith(fontSize: 26, fontWeight: FontWeight.w700),
-      headlineMedium: displayStyle.copyWith(fontSize: 22, fontWeight: FontWeight.w600),
-      headlineSmall: displayStyle.copyWith(fontSize: 19, fontWeight: FontWeight.w600),
-      titleLarge: displayStyle.copyWith(fontSize: 17, fontWeight: FontWeight.w600),
+      displayLarge: editorial.copyWith(
+        fontSize: 34,
+        fontWeight: FontWeight.w600,
+        letterSpacing: -0.9,
+        height: 1.08,
+      ),
+      displayMedium: editorial.copyWith(
+        fontSize: 28,
+        fontWeight: FontWeight.w600,
+        letterSpacing: -0.7,
+        height: 1.12,
+      ),
+      headlineMedium: editorial.copyWith(
+        fontSize: 24,
+        fontWeight: FontWeight.w600,
+        letterSpacing: -0.5,
+        height: 1.16,
+      ),
+      headlineSmall: editorial.copyWith(
+        fontSize: 21,
+        fontWeight: FontWeight.w600,
+        letterSpacing: -0.4,
+        height: 1.18,
+      ),
+      titleLarge: displaySans.copyWith(
+        fontSize: 17,
+        fontWeight: FontWeight.w600,
+        letterSpacing: -0.3,
+      ),
       titleMedium: baseText.titleMedium?.copyWith(fontWeight: FontWeight.w600),
     ),
     appBarTheme: AppBarTheme(
@@ -98,28 +125,44 @@ ThemeData buildVeluneTheme(TonalPalette palette) {
       surfaceTintColor: Colors.transparent,
       elevation: 0,
       scrolledUnderElevation: 0,
-      titleTextStyle: displayStyle.copyWith(
-        fontSize: 20,
+      titleTextStyle: editorial.copyWith(
+        fontSize: 23,
         fontWeight: FontWeight.w600,
-        letterSpacing: -0.3,
+        letterSpacing: -0.5,
       ),
       iconTheme: const IconThemeData(color: VeluneColors.ink1),
     ),
     dividerColor: VeluneColors.hairline,
     cardColor: VeluneColors.bgSurface,
+    filledButtonTheme: FilledButtonThemeData(
+      style: FilledButton.styleFrom(
+        backgroundColor: palette.accent,
+        foregroundColor: VeluneColors.bgBase,
+        textStyle: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+        shape: const StadiumBorder(),
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+      ),
+    ),
+    outlinedButtonTheme: OutlinedButtonThemeData(
+      style: OutlinedButton.styleFrom(
+        foregroundColor: VeluneColors.ink1,
+        side: BorderSide(color: Colors.white.withValues(alpha: 0.16)),
+        shape: const StadiumBorder(),
+        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+      ),
+    ),
     bottomSheetTheme: const BottomSheetThemeData(
       backgroundColor: VeluneColors.bgSurface,
       surfaceTintColor: Colors.transparent,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
       ),
     ),
     snackBarTheme: SnackBarThemeData(
       backgroundColor: VeluneColors.bgElevated,
       contentTextStyle: const TextStyle(color: VeluneColors.ink1, fontSize: 13),
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(14),
-        side: const BorderSide(color: VeluneColors.hairline),
+        borderRadius: BorderRadius.circular(16),
       ),
       behavior: SnackBarBehavior.floating,
     ),
@@ -142,7 +185,7 @@ ThemeData buildVeluneTheme(TonalPalette palette) {
             ? palette.accent
             : VeluneColors.bgElevated;
       }),
-      trackOutlineColor: WidgetStateProperty.all(VeluneColors.hairline),
+      trackOutlineColor: WidgetStateProperty.all(Colors.transparent),
     ),
   );
 }
@@ -157,5 +200,37 @@ TextStyle veluneMonoStyle({
     color: color,
     fontWeight: fontWeight,
     fontFeatures: const [FontFeature.tabularFigures()],
+  );
+}
+
+TextStyle ondaEditorialStyle({
+  double fontSize = 24,
+  Color color = VeluneColors.ink1,
+  FontWeight fontWeight = FontWeight.w600,
+  FontStyle fontStyle = FontStyle.normal,
+  double letterSpacing = -0.5,
+  double height = 1.15,
+}) {
+  return GoogleFonts.fraunces(
+    fontSize: fontSize,
+    color: color,
+    fontWeight: fontWeight,
+    fontStyle: fontStyle,
+    letterSpacing: letterSpacing,
+    height: height,
+  );
+}
+
+TextStyle ondaMastheadStyle({
+  double fontSize = 11,
+  Color color = VeluneColors.ink2,
+  FontWeight fontWeight = FontWeight.w700,
+  double letterSpacing = 2.4,
+}) {
+  return GoogleFonts.sora(
+    fontSize: fontSize,
+    color: color,
+    fontWeight: fontWeight,
+    letterSpacing: letterSpacing,
   );
 }

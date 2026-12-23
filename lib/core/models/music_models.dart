@@ -330,6 +330,7 @@ class ResolvedStreamInfo {
   final bool isCached;
   final bool isPinned;
   final String? localFilePath;
+  final String? userAgent;
 
   const ResolvedStreamInfo({
     required this.videoId,
@@ -342,6 +343,7 @@ class ResolvedStreamInfo {
     this.isCached = false,
     this.isPinned = false,
     this.localFilePath,
+    this.userAgent,
   });
 }
 
@@ -357,6 +359,7 @@ class ResolvedVideoInfo {
   final int? durationSeconds;
   final String source;
   final bool isCounterpart;
+  final String? userAgent;
 
   const ResolvedVideoInfo({
     required this.videoId,
@@ -370,6 +373,7 @@ class ResolvedVideoInfo {
     this.durationSeconds,
     required this.source,
     required this.isCounterpart,
+    this.userAgent,
   });
 }
 

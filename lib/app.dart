@@ -4,6 +4,9 @@ import 'core/theme/velune_theme.dart';
 import 'providers/settings_provider.dart';
 import 'ui/screens/shell_screen.dart';
 
+final GlobalKey<ScaffoldMessengerState> veluneScaffoldMessengerKey =
+    GlobalKey<ScaffoldMessengerState>();
+
 class VeluneApp extends ConsumerWidget {
   const VeluneApp({super.key});
 
@@ -12,7 +15,8 @@ class VeluneApp extends ConsumerWidget {
     final palette = ref.watch(activePaletteProvider);
 
     return MaterialApp(
-      title: 'Velune',
+      title: 'Onda',
+      scaffoldMessengerKey: veluneScaffoldMessengerKey,
       debugShowCheckedModeBanner: false,
       themeMode: ThemeMode.dark,
       darkTheme: buildVeluneTheme(palette),

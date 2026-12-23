@@ -6,12 +6,23 @@ import '../core/models/music_models.dart';
 import 'database_service.dart';
 import 'innertube_client.dart';
 
-/// Offline download & LRU auto-cache manager for audio streams.
+class _MemoryStreamEntry {
+  final ResolvedStreamInfo stream;
+  final DateTime resolvedAt;
+  const _MemoryStreamEntry(this.stream, this.resolvedAt);
+}
+
+/// Offline download, LRU auto-cache, and short-lived in-memory stream pre-warm cache.
 class CacheService {
+  // Keep in-memory CDN URL TTL short (8 min) so IP-bound googlevideo URLs
+  // don't go stale across mobile 5G/CGNAT handoffs.
+  static const Duration _memoryTtl = Duration(minutes: 8);
   final Dio _dio;
   final DatabaseService _db;
   final InnerTubeClient _innertube;
   final Set<String> _inFlight = {};
+  final Map<String, _MemoryStreamEntry> _resolvedCache = {};
+  final Map<String, Future<ResolvedStreamInfo>> _pendingResolves = {};
 
   CacheService({
     required Dio dio,
@@ -38,25 +49,108 @@ class CacheService {
     return 'audio';
   }
 
-  /// Resolves a playable audio stream — local cache first, then InnerTube direct cascade.
-  Future<ResolvedStreamInfo> resolveStream(Track track) async {
-    final cached = await _db.getCachedAudio(track.videoId);
-    if (cached != null && File(cached.filePath).existsSync()) {
-      await _db.touchCachedAudio(track.videoId);
-      return ResolvedStreamInfo(
-        videoId: track.videoId,
-        streamUrl: Uri.file(cached.filePath).toString(),
-        localFilePath: cached.filePath,
-        mimeType: cached.mimeType,
-        bitrateKbps: cached.bitrateKbps,
-        loudnessDb: cached.loudnessDb,
-        durationSeconds: track.durationSeconds,
-        source: 'cache',
-        isCached: true,
-        isPinned: cached.isPinned,
-      );
+  /// Validates that a local cached audio file is non-trivial and is real binary
+  /// media rather than an HLS `.m3u8` text playlist or an HTML error response.
+  static bool isValidCachedAudioFile(File file) {
+    try {
+      if (!file.existsSync()) return false;
+      if (file.lengthSync() < 4096) return false;
+      final raf = file.openSync(mode: FileMode.read);
+      try {
+        final header = raf.readSync(16);
+        if (header.length < 8) return false;
+        final prefix = String.fromCharCodes(header).trimLeft().toLowerCase();
+        if (prefix.startsWith('#extm3u') ||
+            prefix.startsWith('<!doc') ||
+            prefix.startsWith('<html') ||
+            prefix.startsWith('{')) {
+          return false;
+        }
+      } finally {
+        raf.closeSync();
+      }
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Evicts any cached in-memory stream URL for [videoId] after a playback error.
+  void invalidateStream(String videoId) {
+    _resolvedCache.remove(videoId);
+    _pendingResolves.remove(videoId);
+  }
+
+  /// Resolves a playable audio stream: local disk cache first, then in-memory
+  /// pre-warmed stream URL, then InnerTube direct cascade.
+  Future<ResolvedStreamInfo> resolveStream(
+    Track track, {
+    bool forceRefresh = false,
+  }) async {
+    if (!forceRefresh) {
+      final cached = await _db.getCachedAudio(track.videoId);
+      if (cached != null) {
+        final f = File(cached.filePath);
+        if (isValidCachedAudioFile(f)) {
+          await _db.touchCachedAudio(track.videoId);
+          return ResolvedStreamInfo(
+            videoId: track.videoId,
+            streamUrl: Uri.file(cached.filePath).toString(),
+            localFilePath: cached.filePath,
+            mimeType: cached.mimeType,
+            bitrateKbps: cached.bitrateKbps,
+            loudnessDb: cached.loudnessDb,
+            durationSeconds: track.durationSeconds,
+            source: 'cache',
+            isCached: true,
+            isPinned: cached.isPinned,
+          );
+        } else {
+          // Self-heal truncated, corrupted, or mis-cached HLS `.m3u8` disk entries
+          await deleteCachedTrack(track.videoId);
+        }
+      }
     }
 
+    if (!forceRefresh) {
+      final mem = _resolvedCache[track.videoId];
+      if (mem != null &&
+          DateTime.now().difference(mem.resolvedAt) < _memoryTtl) {
+        return mem.stream;
+      }
+      final inflight = _pendingResolves[track.videoId];
+      if (inflight != null) {
+        return inflight;
+      }
+    } else {
+      invalidateStream(track.videoId);
+    }
+
+    final future = _fetchAndMemoize(track);
+    _pendingResolves[track.videoId] = future;
+    try {
+      return await future;
+    } finally {
+      _pendingResolves.remove(track.videoId);
+    }
+  }
+
+  /// Silently pre-resolves an upcoming track in the background so Next/Auto-advance
+  /// starts playing immediately without waiting for InnerTube + CDN probing.
+  Future<void> prewarmTrack(Track track) async {
+    if (track.videoId.isEmpty) return;
+    final mem = _resolvedCache[track.videoId];
+    if (mem != null &&
+        DateTime.now().difference(mem.resolvedAt) < _memoryTtl) {
+      return;
+    }
+    if (_pendingResolves.containsKey(track.videoId)) return;
+    try {
+      await resolveStream(track);
+    } catch (_) {}
+  }
+
+  Future<ResolvedStreamInfo> _fetchAndMemoize(Track track) async {
     final meta = await _innertube.fetchPlayerMetadata(track.videoId);
     final direct = meta.directAudio;
     if (direct == null) {
@@ -65,17 +159,24 @@ class CacheService {
       );
     }
 
-    return ResolvedStreamInfo(
+    final info = ResolvedStreamInfo(
       videoId: track.videoId,
       streamUrl: direct.url,
       mimeType: direct.mimeType,
       bitrateKbps: direct.bitrateKbps,
       loudnessDb: direct.loudnessDb ?? meta.loudnessDb,
-      durationSeconds: direct.durationSeconds ?? meta.durationSeconds ?? track.durationSeconds,
+      durationSeconds:
+          direct.durationSeconds ?? meta.durationSeconds ?? track.durationSeconds,
       source: 'innertube',
       isCached: false,
       isPinned: false,
+      userAgent: direct.userAgent,
     );
+    if (_resolvedCache.length > 32) {
+      _resolvedCache.remove(_resolvedCache.keys.first);
+    }
+    _resolvedCache[track.videoId] = _MemoryStreamEntry(info, DateTime.now());
+    return info;
   }
 
   /// Downloads and caches [track] to local disk. Set [pin] to true for explicit Offline Downloads.
@@ -99,10 +200,18 @@ class CacheService {
     _inFlight.add(track.videoId);
     try {
       final stream = existingStream ?? await resolveStream(track);
-      if (stream.localFilePath != null && File(stream.localFilePath!).existsSync()) {
+      if (stream.localFilePath != null &&
+          isValidCachedAudioFile(File(stream.localFilePath!))) {
         if (pin) await _db.setPinnedCachedAudio(track.videoId, true);
         onProgress?.call(1.0);
         return await _db.getCachedAudio(track.videoId);
+      }
+
+      // Never save HLS `.m3u8` text manifests as local audio files
+      final mimeLower = stream.mimeType.toLowerCase();
+      if (mimeLower.contains('mpegurl') ||
+          stream.streamUrl.toLowerCase().contains('.m3u8')) {
+        return null;
       }
 
       final dir = await _cacheDir();
@@ -114,9 +223,9 @@ class CacheService {
         stream.streamUrl,
         tmpPath,
         options: Options(
-          headers: const {
-            'User-Agent':
-                'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15',
+          headers: {
+            'User-Agent': stream.userAgent ??
+                'com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)',
           },
           receiveTimeout: const Duration(minutes: 3),
         ),
@@ -128,12 +237,11 @@ class CacheService {
       );
 
       final tmpFile = File(tmpPath);
-      if (!tmpFile.existsSync()) return null;
-      final sizeBytes = await tmpFile.length();
-      if (sizeBytes < 4096) {
-        await tmpFile.delete();
+      if (!isValidCachedAudioFile(tmpFile)) {
+        if (tmpFile.existsSync()) await tmpFile.delete();
         return null;
       }
+      final sizeBytes = await tmpFile.length();
 
       final targetFile = File(targetPath);
       if (targetFile.existsSync()) await targetFile.delete();

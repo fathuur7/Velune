@@ -47,8 +47,8 @@ class ListenBrainzService {
     int? listenedAt,
   }) {
     final additionalInfo = <String, dynamic>{
-      'media_player': 'Velune Mobile',
-      'submission_client': 'Velune Mobile',
+      'media_player': 'Onda Mobile',
+      'submission_client': 'Onda Mobile',
       'submission_client_version': '0.1.0',
     };
     if ((track.durationSeconds ?? 0) > 0) {

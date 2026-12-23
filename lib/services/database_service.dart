@@ -39,7 +39,7 @@ class DatabaseService {
   Future<Database> get database async {
     if (_db != null && _db!.isOpen) return _db!;
     final dbPath = _customPath ??
-        p.join((await getApplicationDocumentsDirectory()).path, 'velune.db');
+        p.join((await getApplicationDocumentsDirectory()).path, 'onda.db');
     _db = await openDatabase(
       dbPath,
       version: 1,

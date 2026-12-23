@@ -7,6 +7,7 @@ import '../../providers/browse_provider.dart';
 import '../../providers/player_provider.dart';
 import '../../providers/service_providers.dart';
 import '../../providers/settings_provider.dart';
+import '../widgets/onda_icons.dart';
 import '../widgets/velune_artwork.dart';
 import 'settings_screen.dart';
 
@@ -57,13 +58,47 @@ class FriendsScreen extends ConsumerWidget {
     return Scaffold(
       backgroundColor: Colors.transparent,
       appBar: AppBar(
-        title: const Text('Friends Activity'),
+        toolbarHeight: 68,
+        titleSpacing: 18,
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'LISTENBRAINZ LIVE',
+              style: ondaMastheadStyle(
+                fontSize: 9.5,
+                color: palette.accent,
+                letterSpacing: 2.2,
+              ),
+            ),
+            Text(
+              'Friends',
+              style: ondaEditorialStyle(fontSize: 27, letterSpacing: -0.6),
+            ),
+          ],
+        ),
         actions: [
-          IconButton(
-            tooltip: 'Refresh',
-            icon: const Icon(Icons.refresh_rounded, size: 22),
-            onPressed: () => ref.invalidate(friendsFeedProvider),
+          Tooltip(
+            message: 'Refresh',
+            child: GestureDetector(
+              onTap: () => ref.invalidate(friendsFeedProvider),
+              child: Container(
+                width: 36,
+                height: 36,
+                decoration: BoxDecoration(
+                  color: VeluneColors.bgSurface.withValues(alpha: 0.78),
+                  shape: BoxShape.circle,
+                ),
+                alignment: Alignment.center,
+                child: const OndaIcon(
+                  OndaGlyph.refresh,
+                  size: 18,
+                  color: VeluneColors.ink1,
+                ),
+              ),
+            ),
           ),
+          const SizedBox(width: 16),
         ],
       ),
       body: asyncFeed.when(
@@ -96,9 +131,9 @@ class FriendsScreen extends ConsumerWidget {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    const Icon(
-                      Icons.people_outline_rounded,
-                      size: 46,
+                    const OndaIcon(
+                      OndaGlyph.friends,
+                      size: 42,
                       color: VeluneColors.ink3,
                     ),
                     const SizedBox(height: 12),
@@ -112,7 +147,7 @@ class FriendsScreen extends ConsumerWidget {
                     ),
                     const SizedBox(height: 6),
                     const Text(
-                      'See what friends are listening to live and scrobble your plays automatically from Velune.',
+                      'See what friends are listening to live and scrobble your plays automatically from Onda.',
                       textAlign: TextAlign.center,
                       style: TextStyle(color: VeluneColors.ink2, fontSize: 13),
                     ),
@@ -147,24 +182,22 @@ class FriendsScreen extends ConsumerWidget {
             color: palette.accent,
             onRefresh: () async => ref.invalidate(friendsFeedProvider),
             child: ListView.separated(
-              padding: const EdgeInsets.fromLTRB(14, 10, 14, 110),
+              padding: const EdgeInsets.fromLTRB(16, 10, 16, 175),
               itemCount: feed.items.length,
-              separatorBuilder: (_, __) => const SizedBox(height: 8),
+              separatorBuilder: (_, __) => const SizedBox(height: 10),
               itemBuilder: (_, i) {
                 final item = feed.items[i];
                 return InkWell(
                   onTap: () => _playFriendItem(context, ref, item),
-                  borderRadius: BorderRadius.circular(14),
+                  borderRadius: BorderRadius.circular(20),
                   child: Container(
-                    padding: const EdgeInsets.all(12),
+                    padding: const EdgeInsets.all(14),
                     decoration: BoxDecoration(
                       color: VeluneColors.bgSurface,
-                      borderRadius: BorderRadius.circular(14),
-                      border: Border.all(
-                        color: item.isPlayingNow
-                            ? palette.pillBorder
-                            : VeluneColors.hairline,
-                      ),
+                      borderRadius: BorderRadius.circular(20),
+                      border: item.isPlayingNow
+                          ? Border.all(color: palette.pillBorder)
+                          : null,
                     ),
                     child: Row(
                       children: [

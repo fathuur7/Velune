@@ -7,6 +7,7 @@ import '../../providers/library_provider.dart';
 import '../../providers/player_provider.dart';
 import '../../providers/settings_provider.dart';
 import '../widgets/media_card.dart';
+import '../widgets/onda_icons.dart';
 import '../widgets/track_tile.dart';
 import '../widgets/velune_artwork.dart';
 import '../widgets/ytm_login_sheet.dart';
@@ -42,32 +43,83 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
     return Scaffold(
       backgroundColor: Colors.transparent,
       appBar: AppBar(
-        title: const Text('Library'),
+        toolbarHeight: 68,
+        titleSpacing: 18,
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'YOUR ARCHIVE',
+              style: ondaMastheadStyle(
+                fontSize: 9.5,
+                color: palette.accent,
+                letterSpacing: 2.2,
+              ),
+            ),
+            Text(
+              'Library',
+              style: ondaEditorialStyle(fontSize: 27, letterSpacing: -0.6),
+            ),
+          ],
+        ),
         actions: [
-          IconButton(
-            tooltip: 'YouTube Music Sync',
-            icon: const Icon(Icons.sync_rounded, size: 22),
-            onPressed: () => showYtmAccountSheet(context),
+          Tooltip(
+            message: 'YouTube Music Sync',
+            child: GestureDetector(
+              onTap: () => showYtmAccountSheet(context),
+              child: Container(
+                width: 36,
+                height: 36,
+                decoration: BoxDecoration(
+                  color: VeluneColors.bgSurface.withValues(alpha: 0.78),
+                  shape: BoxShape.circle,
+                ),
+                alignment: Alignment.center,
+                child: const OndaIcon(
+                  OndaGlyph.refresh,
+                  size: 18,
+                  color: VeluneColors.ink1,
+                ),
+              ),
+            ),
           ),
-          IconButton(
-            tooltip: 'New Playlist',
-            icon: const Icon(Icons.add_rounded, size: 24),
-            onPressed: () async {
-              final name = await showCreatePlaylistPrompt(context);
-              if (name != null && name.trim().isNotEmpty) {
-                await ref.read(libraryProvider.notifier).createPlaylist(name);
-              }
-            },
+          const SizedBox(width: 10),
+          Tooltip(
+            message: 'New Playlist',
+            child: GestureDetector(
+              onTap: () async {
+                final name = await showCreatePlaylistPrompt(context);
+                if (name != null && name.trim().isNotEmpty) {
+                  await ref.read(libraryProvider.notifier).createPlaylist(name);
+                }
+              },
+              child: Container(
+                width: 36,
+                height: 36,
+                decoration: BoxDecoration(
+                  color: VeluneColors.bgSurface.withValues(alpha: 0.78),
+                  shape: BoxShape.circle,
+                ),
+                alignment: Alignment.center,
+                child: const OndaIcon(
+                  OndaGlyph.plus,
+                  size: 18,
+                  color: VeluneColors.ink1,
+                ),
+              ),
+            ),
           ),
+          const SizedBox(width: 16),
         ],
         bottom: TabBar(
           controller: _tabCtrl,
           isScrollable: true,
           tabAlignment: TabAlignment.start,
           indicatorColor: palette.accent,
+          indicatorWeight: 2.5,
           labelColor: palette.accent,
           unselectedLabelColor: VeluneColors.ink2,
-          dividerColor: VeluneColors.hairline,
+          dividerColor: Colors.transparent,
           tabs: const [
             Tab(text: 'Liked'),
             Tab(text: 'Playlists'),
@@ -107,7 +159,7 @@ class _LikedTab extends ConsumerWidget {
     }
 
     return ListView.builder(
-      padding: const EdgeInsets.fromLTRB(8, 10, 8, 110),
+      padding: const EdgeInsets.fromLTRB(10, 10, 10, 175),
       itemCount: liked.length + 1,
       itemBuilder: (_, i) {
         if (i == 0) {
@@ -156,7 +208,7 @@ class _PlaylistsTab extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final lib = ref.watch(libraryProvider);
     return ListView(
-      padding: const EdgeInsets.fromLTRB(14, 12, 14, 110),
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 175),
       children: [
         Row(
           children: [
@@ -188,8 +240,7 @@ class _PlaylistsTab extends ConsumerWidget {
             margin: const EdgeInsets.only(top: 6, bottom: 18),
             decoration: BoxDecoration(
               color: VeluneColors.bgSurface,
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: VeluneColors.hairline),
+              borderRadius: BorderRadius.circular(20),
             ),
             child: const Text(
               'Create a local playlist to organize tracks offline without needing an account.',
@@ -286,14 +337,13 @@ class _OfflineTab extends ConsumerWidget {
     final ratio = maxBytes > 0 ? (cache.totalBytes / maxBytes).clamp(0.0, 1.0) : 0.0;
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(12, 12, 12, 110),
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 175),
       children: [
         Container(
-          padding: const EdgeInsets.all(14),
+          padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(
             color: VeluneColors.bgSurface,
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: VeluneColors.hairline),
+            borderRadius: BorderRadius.circular(20),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -388,7 +438,7 @@ class _HistoryTab extends ConsumerWidget {
     }
 
     return ListView.builder(
-      padding: const EdgeInsets.fromLTRB(8, 8, 8, 110),
+      padding: const EdgeInsets.fromLTRB(10, 8, 10, 175),
       itemCount: history.length + 1,
       itemBuilder: (_, i) {
         if (i == 0) {
@@ -437,14 +487,14 @@ class _StatsTab extends ConsumerWidget {
     if (stats.totalPlays == 0) {
       return const Center(
         child: Text(
-          'Play a few songs to build your Velune listening stats.',
+          'Play a few songs to build your Onda listening stats.',
           style: TextStyle(color: VeluneColors.ink2),
         ),
       );
     }
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(14, 12, 14, 110),
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 175),
       children: [
         Row(
           children: [
@@ -584,11 +634,10 @@ class _StatCard extends StatelessWidget {
   Widget build(BuildContext context) {
     return Expanded(
       child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 10),
+        padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 10),
         decoration: BoxDecoration(
           color: VeluneColors.bgSurface,
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: VeluneColors.hairline),
+          borderRadius: BorderRadius.circular(20),
         ),
         child: Column(
           children: [

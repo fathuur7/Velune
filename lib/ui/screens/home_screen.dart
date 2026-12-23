@@ -1,10 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../core/models/music_models.dart';
 import '../../core/theme/velune_theme.dart';
 import '../../providers/browse_provider.dart';
 import '../../providers/library_provider.dart';
 import '../../providers/settings_provider.dart';
 import '../widgets/media_card.dart';
+import '../widgets/onda_icons.dart';
+import '../widgets/onda_mark.dart';
 import '../widgets/ytm_login_sheet.dart';
 import 'settings_screen.dart';
 
@@ -54,6 +57,21 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final feed = ref.watch(homeFeedProvider);
     final palette = ref.watch(activePaletteProvider);
     final account = ref.watch(libraryProvider.select((l) => l.account));
+    final topPad = MediaQuery.of(context).padding.top;
+
+    // Pick a dramatic poster hero from the first non-list section when viewing main feed
+    BrowseItem? heroItem;
+    var heroSectionIndex = -1;
+    if (feed.activeMood == null && feed.sections.isNotEmpty) {
+      for (var i = 0; i < feed.sections.length; i++) {
+        final sec = feed.sections[i];
+        if (sec.items.isNotEmpty && sec.layout != 'list') {
+          heroItem = sec.items.first;
+          heroSectionIndex = i;
+          break;
+        }
+      }
+    }
 
     return RefreshIndicator(
       color: palette.accent,
@@ -62,91 +80,175 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       child: CustomScrollView(
         controller: _scrollCtrl,
         slivers: [
-          SliverAppBar(
-            floating: true,
-            snap: true,
-            backgroundColor: VeluneColors.bgBase.withValues(alpha: 0.92),
-            title: Row(
-              children: [
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(8),
-                  child: Image.asset(
-                    'assets/icon/velune_icon.png',
-                    width: 28,
-                    height: 28,
+          // Editorial Magazine Masthead (replaces generic AppBar)
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(18, topPad + 14, 18, 0),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      OndaMark(size: 36, accentColor: palette.accent),
+                      const SizedBox(width: 11),
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'ONDA',
+                            style: ondaMastheadStyle(
+                              fontSize: 13.5,
+                              color: VeluneColors.ink1,
+                              letterSpacing: 3.4,
+                            ),
+                          ),
+                          Text(
+                            feed.activeMood == null
+                                ? 'EDITORIAL AUDIO STREAM'
+                                : 'MOOD · ${feed.activeMood!.toUpperCase()}',
+                            style: veluneMonoStyle(
+                              fontSize: 9.5,
+                              color: VeluneColors.ink3,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const Spacer(),
+                      Tooltip(
+                        message: account != null
+                            ? account.name
+                            : 'YouTube Music Account',
+                        child: GestureDetector(
+                          onTap: () => showYtmAccountSheet(context),
+                          child: Container(
+                            width: 36,
+                            height: 36,
+                            decoration: BoxDecoration(
+                              color: VeluneColors.bgSurface.withValues(alpha: 0.78),
+                              shape: BoxShape.circle,
+                            ),
+                            alignment: Alignment.center,
+                            child: account?.avatarUrl != null
+                                ? CircleAvatar(
+                                    radius: 14,
+                                    backgroundImage:
+                                        NetworkImage(account!.avatarUrl!),
+                                  )
+                                : const OndaIcon(
+                                    OndaGlyph.account,
+                                    size: 18,
+                                    color: VeluneColors.ink1,
+                                  ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Tooltip(
+                        message: 'Settings',
+                        child: GestureDetector(
+                          onTap: () {
+                            Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) => const SettingsScreen(),
+                              ),
+                            );
+                          },
+                          child: Container(
+                            width: 36,
+                            height: 36,
+                            decoration: BoxDecoration(
+                              color: VeluneColors.bgSurface.withValues(alpha: 0.78),
+                              shape: BoxShape.circle,
+                            ),
+                            alignment: Alignment.center,
+                            child: const OndaIcon(
+                              OndaGlyph.settings,
+                              size: 18,
+                              color: VeluneColors.ink1,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
-                ),
-                const SizedBox(width: 10),
-                const Text('Velune'),
-              ],
+                  const SizedBox(height: 14),
+                  const Divider(
+                    height: 1,
+                    thickness: 1,
+                    color: VeluneColors.hairline,
+                  ),
+                ],
+              ),
             ),
-            actions: [
-              IconButton(
-                tooltip: account != null ? account.name : 'YouTube Music Account',
-                icon: account?.avatarUrl != null
-                    ? CircleAvatar(
-                        radius: 13,
-                        backgroundImage: NetworkImage(account!.avatarUrl!),
-                      )
-                    : const Icon(Icons.account_circle_outlined, size: 24),
-                onPressed: () => showYtmAccountSheet(context),
-              ),
-              IconButton(
-                tooltip: 'Settings',
-                icon: const Icon(Icons.tune_rounded, size: 22),
-                onPressed: () {
-                  Navigator.of(context).push(
-                    MaterialPageRoute(builder: (_) => const SettingsScreen()),
-                  );
-                },
-              ),
-              const SizedBox(width: 4),
-            ],
           ),
+
+          // Editorial Underline Mood Index Strip (replaces boxed filter pills)
           SliverToBoxAdapter(
             child: SizedBox(
               height: 48,
               child: ListView.separated(
                 scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+                padding: const EdgeInsets.symmetric(horizontal: 18),
                 itemCount: _moods.length,
-                separatorBuilder: (_, __) => const SizedBox(width: 8),
+                separatorBuilder: (_, __) => const SizedBox(width: 22),
                 itemBuilder: (_, i) {
                   final mood = _moods[i];
                   final selected = (mood == 'All' && feed.activeMood == null) ||
                       feed.activeMood == mood;
-                  return ChoiceChip(
-                    label: Text(mood),
-                    selected: selected,
-                    showCheckmark: false,
-                    backgroundColor: VeluneColors.bgSurface,
-                    selectedColor: palette.pillBg,
-                    side: BorderSide(
-                      color:
-                          selected ? palette.pillBorder : VeluneColors.hairline,
-                    ),
-                    labelStyle: TextStyle(
-                      color: selected ? palette.accent : VeluneColors.ink2,
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w600,
-                    ),
-                    onSelected: (_) {
+                  return GestureDetector(
+                    onTap: () {
                       if (mood == 'All') {
                         ref.read(homeFeedProvider.notifier).load(clearMood: true);
                       } else {
                         ref.read(homeFeedProvider.notifier).load(mood: mood);
                       }
                     },
+                    behavior: HitTestBehavior.opaque,
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Text(
+                          mood,
+                          style: selected
+                              ? ondaEditorialStyle(
+                                  fontSize: 15.5,
+                                  color: VeluneColors.ink1,
+                                  fontWeight: FontWeight.w600,
+                                  fontStyle: FontStyle.italic,
+                                  letterSpacing: -0.2,
+                                )
+                              : const TextStyle(
+                                  color: VeluneColors.ink3,
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                        ),
+                        const SizedBox(height: 4),
+                        AnimatedContainer(
+                          duration: const Duration(milliseconds: 220),
+                          width: selected ? 18 : 0,
+                          height: 2,
+                          decoration: BoxDecoration(
+                            color: palette.accent,
+                            borderRadius: BorderRadius.circular(2),
+                          ),
+                        ),
+                      ],
+                    ),
                   );
                 },
               ),
             ),
           ),
-          const SliverToBoxAdapter(child: SizedBox(height: 10)),
+
+          const SliverToBoxAdapter(child: SizedBox(height: 8)),
+
           if (feed.loading && feed.sections.isEmpty)
-            const SliverFillRemaining(
+            SliverFillRemaining(
               hasScrollBody: false,
-              child: Center(child: CircularProgressIndicator()),
+              child: Center(
+                child: CircularProgressIndicator(color: palette.accent),
+              ),
             )
           else if (feed.error != null && feed.sections.isEmpty)
             SliverFillRemaining(
@@ -164,7 +266,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                       ),
                       const SizedBox(height: 12),
                       Text(
-                        'Could not load YouTube Music Home',
+                        'Could not load Home feed',
                         style: Theme.of(context).textTheme.titleMedium,
                       ),
                       const SizedBox(height: 6),
@@ -176,7 +278,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                           fontSize: 12.5,
                         ),
                       ),
-                      const SizedBox(height: 14),
+                      const SizedBox(height: 16),
                       FilledButton(
                         onPressed: () =>
                             ref.read(homeFeedProvider.notifier).load(),
@@ -188,20 +290,33 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               ),
             )
           else ...[
+            if (heroItem != null)
+              SliverToBoxAdapter(
+                child: EditorialHeroPoster(item: heroItem),
+              ),
             SliverList(
               delegate: SliverChildBuilderDelegate(
-                (_, idx) => ShelfSectionView(section: feed.sections[idx]),
+                (_, idx) => ShelfSectionView(
+                  section: feed.sections[idx],
+                  sectionIndex: idx,
+                  skipFirstItem: idx == heroSectionIndex,
+                ),
                 childCount: feed.sections.length,
               ),
             ),
             if (feed.loadingMore)
-              const SliverToBoxAdapter(
+              SliverToBoxAdapter(
                 child: Padding(
-                  padding: EdgeInsets.symmetric(vertical: 20),
-                  child: Center(child: CircularProgressIndicator(strokeWidth: 2)),
+                  padding: const EdgeInsets.symmetric(vertical: 20),
+                  child: Center(
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: palette.accent,
+                    ),
+                  ),
                 ),
               ),
-            const SliverToBoxAdapter(child: SizedBox(height: 110)),
+            const SliverToBoxAdapter(child: SizedBox(height: 180)),
           ],
         ],
       ),

@@ -1,4 +1,4 @@
-name: Build Velune Mobile (Android APK & iOS IPA)
+name: Build Onda Mobile (Android APK & iOS IPA)
 
 on:
   workflow_dispatch:
@@ -17,8 +17,11 @@ on:
     branches:
       - 'mobile'
 
+permissions:
+  contents: write
+
 concurrency:
-  group: velune-mobile-${{ github.ref }}
+  group: onda-mobile-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -39,18 +42,21 @@ jobs:
       - run: flutter analyze
       - run: flutter test
       - run: flutter build apk --release --split-per-abi
-      - name: Generate APK SHA-256 checksums
+      - name: Package named APKs and generate SHA-256 checksums
         run: |
-          cd build/app/outputs/flutter-apk
-          shasum -a 256 *.apk > Velune-Android-APKs.sha256.txt
-          ls -lh *.apk
-          cat Velune-Android-APKs.sha256.txt
+          set -euo pipefail
+          mkdir -p dist-android
+          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk dist-android/Onda-Android-arm64-v8a.apk
+          cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk dist-android/Onda-Android-armeabi-v7a.apk
+          cp build/app/outputs/flutter-apk/app-x86_64-release.apk dist-android/Onda-Android-x86_64.apk
+          cd dist-android
+          shasum -a 256 Onda-Android-*.apk > Onda-Android-APKs.sha256.txt
+          ls -lh
+          cat Onda-Android-APKs.sha256.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: Velune-Android-APKs
-          path: |
-            build/app/outputs/flutter-apk/*.apk
-            build/app/outputs/flutter-apk/Velune-Android-APKs.sha256.txt
+          name: Onda-Android-APKs
+          path: dist-android/*
           retention-days: 30
 
   build-ios-unsigned:
@@ -73,16 +79,88 @@ jobs:
             exit 1
           fi
           /usr/libexec/PlistBuddy -c 'Print :UIBackgroundModes' "$APP_PATH/Info.plist"
-          mkdir -p Payload
+          mkdir -p Payload dist-ios
           cp -r "$APP_PATH" Payload/
-          zip -r -9 Velune-iOS-unsigned.ipa Payload
-          shasum -a 256 Velune-iOS-unsigned.ipa > Velune-iOS-unsigned.ipa.sha256.txt
-          ls -lh Velune-iOS-unsigned.ipa
-          cat Velune-iOS-unsigned.ipa.sha256.txt
+          zip -r -9 dist-ios/Onda-iOS-unsigned.ipa Payload
+          cd dist-ios
+          shasum -a 256 Onda-iOS-unsigned.ipa > Onda-iOS-unsigned.ipa.sha256.txt
+          ls -lh
+          cat Onda-iOS-unsigned.ipa.sha256.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: Velune-iOS-Unsigned-IPA
-          path: |
-            Velune-iOS-unsigned.ipa
-            Velune-iOS-unsigned.ipa.sha256.txt
+          name: Onda-iOS-Unsigned-IPA
+          path: dist-ios/*
           retention-days: 30
+
+  publish-mobile-release:
+    needs: [build-android, build-ios-unsigned]
+    if: always() && (needs.build-android.result == 'success' || needs.build-ios-unsigned.result == 'success')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download Android APKs artifact
+        if: needs.build-android.result == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          name: Onda-Android-APKs
+          path: release-assets
+      - name: Download iOS IPA artifact
+        if: needs.build-ios-unsigned.result == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          name: Onda-iOS-Unsigned-IPA
+          path: release-assets
+      - name: Publish rolling mobile-latest GitHub Release (keep desktop latest intact)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          ls -lh release-assets
+
+          TAG="mobile-latest"
+          SHORT_SHA="${GITHUB_SHA::7}"
+
+          {
+            echo "## Onda Mobile (Android APK & Unsigned iOS IPA)"
+            echo ""
+            echo "Built automatically from branch \`mobile\` at commit \`${SHORT_SHA}\`."
+            echo ""
+            echo "### Direct Downloads"
+            if [ -f release-assets/Onda-Android-arm64-v8a.apk ]; then
+              echo "- **Android (arm64-v8a, recommended for modern phones):** \`Onda-Android-arm64-v8a.apk\`"
+              echo "- **Android (armeabi-v7a, 32-bit):** \`Onda-Android-armeabi-v7a.apk\`"
+              echo "- **Android (x86_64):** \`Onda-Android-x86_64.apk\`"
+            fi
+            if [ -f release-assets/Onda-iOS-unsigned.ipa ]; then
+              echo "- **iOS (Unsigned IPA for AltStore / SideStore / Sideloadly):** \`Onda-iOS-unsigned.ipa\`"
+            fi
+            echo ""
+            echo "### SHA-256 Checksums"
+            echo '```text'
+            if [ -f release-assets/Onda-Android-APKs.sha256.txt ]; then
+              cat release-assets/Onda-Android-APKs.sha256.txt
+            fi
+            if [ -f release-assets/Onda-iOS-unsigned.ipa.sha256.txt ]; then
+              cat release-assets/Onda-iOS-unsigned.ipa.sha256.txt
+            fi
+            echo '```'
+          } > release-notes.md
+
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git tag -f "$TAG" "$GITHUB_SHA"
+          git push origin "refs/tags/${TAG}" --force
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" \
+              --title "Onda Mobile (Android & iOS)" \
+              --notes-file release-notes.md \
+              --latest=false
+            gh release upload "$TAG" release-assets/* --clobber
+          else
+            gh release create "$TAG" release-assets/* \
+              --target "$GITHUB_SHA" \
+              --title "Onda Mobile (Android & iOS)" \
+              --notes-file release-notes.md \
+              --latest=false
+          fi

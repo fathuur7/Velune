@@ -15,14 +15,21 @@ class VeluneAudioHandler extends BaseAudioHandler with SeekHandler {
   Future<void> Function()? onSkipToNextRequested;
   Future<void> Function()? onSkipToPreviousRequested;
   Future<void> Function()? onTrackCompleted;
+  void Function(Object error)? onPlaybackError;
 
   double _baseVolume = 1.0;
   double _loudnessGain = 1.0;
   bool _completionFired = false;
+  bool _pausedByInterruption = false;
 
   VeluneAudioHandler._(this._player, this._androidEqualizer) {
     _initSession();
-    _player.playbackEventStream.listen(_broadcastState);
+    _player.playbackEventStream.listen(
+      _broadcastState,
+      onError: (Object error, StackTrace _) {
+        onPlaybackError?.call(error);
+      },
+    );
     _player.playerStateStream.listen((state) {
       if (state.processingState == ProcessingState.completed) {
         if (!_completionFired) {
@@ -50,8 +57,8 @@ class VeluneAudioHandler extends BaseAudioHandler with SeekHandler {
     return AudioService.init(
       builder: () => VeluneAudioHandler._(player, androidEq),
       config: const AudioServiceConfig(
-        androidNotificationChannelId: 'dev.velune.velune_mobile.playback',
-        androidNotificationChannelName: 'Velune Playback',
+        androidNotificationChannelId: 'app.onda.music.playback',
+        androidNotificationChannelName: 'Onda Playback',
         androidNotificationOngoing: true,
         androidStopForegroundOnPause: true,
         androidShowNotificationBadge: false,
@@ -64,15 +71,58 @@ class VeluneAudioHandler extends BaseAudioHandler with SeekHandler {
       final session = await AudioSession.instance;
       await session.configure(const AudioSessionConfiguration.music());
       session.becomingNoisyEventStream.listen((_) {
+        _pausedByInterruption = false;
         pause();
       });
+      session.interruptionEventStream.listen((event) {
+        if (event.begin) {
+          switch (event.type) {
+            case AudioInterruptionType.duck:
+              unawaited(_player.setVolume((_baseVolume * _loudnessGain * 0.35).clamp(0.0, 1.0)));
+            case AudioInterruptionType.pause:
+              if (_player.playing) {
+                _pausedByInterruption = true;
+                unawaited(_player.pause());
+              }
+            case AudioInterruptionType.unknown:
+              _pausedByInterruption = false;
+              unawaited(_player.pause());
+          }
+        } else {
+          switch (event.type) {
+            case AudioInterruptionType.duck:
+              unawaited(_applyEffectiveVolume());
+            case AudioInterruptionType.pause:
+              if (_pausedByInterruption) {
+                _pausedByInterruption = false;
+                unawaited(play());
+              }
+            case AudioInterruptionType.unknown:
+              _pausedByInterruption = false;
+          }
+        }
+      });
+    } catch (_) {}
+  }
+
+  Future<void> _activateSession() async {
+    try {
+      final session = await AudioSession.instance;
+      await session.setActive(true);
     } catch (_) {}
   }
 
   AudioPlayer get player => _player;
   bool get hasHardwareEqualizer => _androidEqualizer != null;
+  ProcessingState get processingState => _player.processingState;
+  Duration get currentPosition => _player.position;
 
-  Stream<Duration> get positionStream => _player.positionStream;
+  // High-precision 50-80ms stream prevents 200-400ms lyrics/karaoke & MV sync lag
+  Stream<Duration> get positionStream => _player.createPositionStream(
+        steps: 800,
+        minPeriod: const Duration(milliseconds: 50),
+        maxPeriod: const Duration(milliseconds: 80),
+      );
   Stream<Duration?> get durationStream => _player.durationStream;
   Stream<Duration> get bufferedPositionStream => _player.bufferedPositionStream;
   Stream<PlayerState> get playerStateStream => _player.playerStateStream;
@@ -115,9 +165,9 @@ class VeluneAudioHandler extends BaseAudioHandler with SeekHandler {
     } else {
       source = AudioSource.uri(
         Uri.parse(stream.streamUrl),
-        headers: const {
-          'User-Agent':
-              'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15',
+        headers: {
+          'User-Agent': stream.userAgent ??
+              'com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)',
         },
       );
     }
@@ -125,6 +175,7 @@ class VeluneAudioHandler extends BaseAudioHandler with SeekHandler {
     final dur = await _player.setAudioSource(
       source,
       initialPosition: startPosition ?? Duration.zero,
+      preload: true,
     );
     if (dur != null && mediaItem.value != null) {
       mediaItem.add(mediaItem.value!.copyWith(duration: dur));
@@ -133,7 +184,11 @@ class VeluneAudioHandler extends BaseAudioHandler with SeekHandler {
     await _applyEffectiveVolume();
     await _player.setSpeed(speed.clamp(0.5, 2.0));
     if (autoPlay) {
-      await _player.play();
+      _pausedByInterruption = false;
+      await _activateSession();
+      // Do not await AudioPlayer.play(): in just_audio its Future only completes
+      // when playback stops or finishes, which would block state updates & lyrics.
+      unawaited(_player.play());
     }
   }
 
@@ -204,10 +259,17 @@ class VeluneAudioHandler extends BaseAudioHandler with SeekHandler {
   }
 
   @override
-  Future<void> play() => _player.play();
+  Future<void> play() async {
+    _pausedByInterruption = false;
+    await _activateSession();
+    unawaited(_player.play());
+  }
 
   @override
-  Future<void> pause() => _player.pause();
+  Future<void> pause() {
+    _pausedByInterruption = false;
+    return _player.pause();
+  }
 
   @override
   Future<void> stop() async {

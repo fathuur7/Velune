@@ -2,6 +2,111 @@ import 'dart:math' as math;
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import '../../core/theme/velune_theme.dart';
+import '../../core/utils/artwork_url.dart';
+
+/// High-resolution artwork loader that cascades through HD URL candidates
+/// (`w1200` for Google CDN, `maxresdefault` -> `sddefault` -> `hqdefault` for YouTube)
+/// and renders with high-quality filtering so large cards stay sharp.
+class OndaHdArtwork extends StatefulWidget {
+  final String? url;
+  final BoxFit fit;
+  final int googleSize;
+  final bool cropLetterboxOnFallback;
+  final WidgetBuilder? placeholderBuilder;
+  final WidgetBuilder? errorBuilder;
+
+  const OndaHdArtwork({
+    super.key,
+    required this.url,
+    this.fit = BoxFit.cover,
+    this.googleSize = 1200,
+    this.cropLetterboxOnFallback = false,
+    this.placeholderBuilder,
+    this.errorBuilder,
+  });
+
+  @override
+  State<OndaHdArtwork> createState() => _OndaHdArtworkState();
+}
+
+class _OndaHdArtworkState extends State<OndaHdArtwork> {
+  late List<String> _candidates;
+  int _index = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _candidates = highResArtworkCandidates(
+      widget.url ?? '',
+      googleSize: widget.googleSize,
+    );
+  }
+
+  @override
+  void didUpdateWidget(covariant OndaHdArtwork oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.url != widget.url ||
+        oldWidget.googleSize != widget.googleSize) {
+      _candidates = highResArtworkCandidates(
+        widget.url ?? '',
+        googleSize: widget.googleSize,
+      );
+      _index = 0;
+    }
+  }
+
+  void _advanceCandidate(int failedIndex) {
+    if (!mounted || failedIndex != _index) return;
+    if (_index + 1 < _candidates.length) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _index == failedIndex && _index + 1 < _candidates.length) {
+          setState(() => _index = failedIndex + 1);
+        }
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_candidates.isEmpty || _index >= _candidates.length) {
+      return widget.errorBuilder?.call(context) ??
+          Container(color: VeluneColors.bgElevated);
+    }
+
+    final currentUrl = _candidates[_index];
+    final currentIdx = _index;
+    final hasNext = currentIdx + 1 < _candidates.length;
+    final needsCrop =
+        widget.cropLetterboxOnFallback && isLetterboxedYtThumb(currentUrl);
+
+    Widget img = CachedNetworkImage(
+      key: ValueKey(currentUrl),
+      imageUrl: currentUrl,
+      fit: widget.fit,
+      filterQuality: FilterQuality.high,
+      fadeInDuration: const Duration(milliseconds: 200),
+      placeholder: (ctx, _) =>
+          widget.placeholderBuilder?.call(ctx) ??
+          Container(color: VeluneColors.bgElevated),
+      errorWidget: (ctx, _, __) {
+        if (hasNext) {
+          _advanceCandidate(currentIdx);
+          return widget.placeholderBuilder?.call(ctx) ??
+              Container(color: VeluneColors.bgElevated);
+        }
+        return widget.errorBuilder?.call(ctx) ??
+            Container(color: VeluneColors.bgElevated);
+      },
+    );
+
+    if (needsCrop) {
+      img = ClipRect(
+        child: Transform.scale(scale: 1.35, child: img),
+      );
+    }
+    return img;
+  }
+}
 
 class VeluneArtwork extends StatelessWidget {
   final String? url;
@@ -14,7 +119,7 @@ class VeluneArtwork extends StatelessWidget {
     super.key,
     required this.url,
     required this.size,
-    this.radius = 10,
+    this.radius = 12,
     this.circular = false,
     this.fallbackIcon = Icons.music_note_rounded,
   });
@@ -22,26 +127,24 @@ class VeluneArtwork extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final shape = circular
-        ? BoxDecoration(
+        ? const BoxDecoration(
             shape: BoxShape.circle,
             color: VeluneColors.bgElevated,
-            border: Border.all(color: VeluneColors.hairline),
           )
         : BoxDecoration(
             borderRadius: BorderRadius.circular(radius),
             color: VeluneColors.bgElevated,
-            border: Border.all(color: VeluneColors.hairline),
           );
 
+    final googleSize = size > 160 ? 1200 : 544;
     final image = (url != null && url!.isNotEmpty)
-        ? CachedNetworkImage(
-            imageUrl: url!,
-            width: size,
-            height: size,
-            fit: BoxFit.cover,
-            fadeInDuration: const Duration(milliseconds: 180),
-            placeholder: (_, __) => _PlaceholderBox(size: size, icon: fallbackIcon),
-            errorWidget: (_, __, ___) =>
+        ? OndaHdArtwork(
+            url: url,
+            googleSize: googleSize,
+            cropLetterboxOnFallback: true,
+            placeholderBuilder: (_) =>
+                _PlaceholderBox(size: size, icon: fallbackIcon),
+            errorBuilder: (_) =>
                 _PlaceholderBox(size: size, icon: fallbackIcon),
           )
         : _PlaceholderBox(size: size, icon: fallbackIcon);

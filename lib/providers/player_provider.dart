@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:video_player/video_player.dart';
@@ -138,6 +139,19 @@ class PlaybackUiState {
   }
 }
 
+/// Result of the proportional MV-to-audio drift controller (unit-testable).
+class MvSyncDecision {
+  final bool hardSeek;
+  final int seekTargetMs;
+  final double targetSpeed;
+
+  const MvSyncDecision({
+    required this.hardSeek,
+    required this.seekTargetMs,
+    required this.targetSpeed,
+  });
+}
+
 class PlayerController extends StateNotifier<PlaybackUiState> {
   final VeluneAudioHandler _audio;
   final CacheService _cache;
@@ -159,8 +173,15 @@ class PlayerController extends StateNotifier<PlaybackUiState> {
   int _trackStartedAtSec = 0;
   Timer? _sleepTimer;
   Timer? _mvSyncTimer;
+  Timer? _prewarmTimer;
   Timer? _queueSaveDebounce;
   String? _lastLyricsBrowseId;
+  bool _mvSeeking = false;
+  bool _mvWasBuffering = false;
+  VoidCallback? _mvBufferingListener;
+  DateTime _lastMvSeekAt = DateTime.fromMillisecondsSinceEpoch(0);
+  int _midStreamRecoveryCount = 0;
+  bool _recoveringPlayback = false;
 
   PlayerController({
     required VeluneAudioHandler audio,
@@ -190,6 +211,7 @@ class PlayerController extends StateNotifier<PlaybackUiState> {
     _audio.onSkipToNextRequested = () => skipToNext();
     _audio.onSkipToPreviousRequested = () => skipToPrevious();
     _audio.onTrackCompleted = () => _handleTrackCompleted();
+    _audio.onPlaybackError = (err) => unawaited(_handlePlaybackError(err));
 
     _subs.add(
       _audio.playerStateStream.listen((ps) {
@@ -316,6 +338,7 @@ class PlayerController extends StateNotifier<PlaybackUiState> {
     next.insert(insertAt, track);
     state = state.copyWith(queue: next);
     _scheduleQueuePersist();
+    _schedulePrewarmNext();
     _emitToast('Playing next: ${track.title}');
   }
 
@@ -372,51 +395,111 @@ class PlayerController extends StateNotifier<PlaybackUiState> {
     _emitToast('Cleared upcoming queue');
   }
 
-  Future<void> _loadCurrentIndex({required bool autoPlay}) async {
+  Future<void> _loadCurrentIndex({
+    required bool autoPlay,
+    bool forceRefresh = false,
+    Duration? startPosition,
+  }) async {
     final track = state.currentTrack;
     if (track == null) return;
 
     final seq = ++_playRequestSeq;
-    _skippedSponsorUuids.clear();
-    _scrobbledCurrent = false;
-    _trackStartedAtSec = DateTime.now().millisecondsSinceEpoch ~/ 1000;
-    _lastLyricsBrowseId = null;
+    final isMidStreamResume = startPosition != null &&
+        startPosition > Duration.zero &&
+        state.currentStream?.videoId == track.videoId;
+    if (!isMidStreamResume) {
+      _midStreamRecoveryCount = 0;
+      _skippedSponsorUuids.clear();
+      _scrobbledCurrent = false;
+      _trackStartedAtSec = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      _lastLyricsBrowseId = null;
+    }
 
-    await _disposeMvController();
+    final keepExistingMv = state.mvMode &&
+        state.mvController != null &&
+        state.mvController!.value.isInitialized &&
+        state.mvInfo?.trackVideoId == track.videoId;
+    if (!keepExistingMv) {
+      await _disposeMvController();
+    }
     state = state.copyWith(
       isLoadingTrack: true,
-      position: Duration.zero,
+      position: startPosition ?? Duration.zero,
       duration: track.durationSeconds != null
           ? Duration(seconds: track.durationSeconds!)
-          : Duration.zero,
+          : (isMidStreamResume ? state.duration : Duration.zero),
       bufferedPosition: Duration.zero,
-      sponsorSegments: const [],
-      lyrics: LyricsData.empty,
-      lyricsLoading: true,
-      clearMvInfo: true,
+      clearCurrentStream: !isMidStreamResume,
+      sponsorSegments: isMidStreamResume ? state.sponsorSegments : const [],
+      lyrics: isMidStreamResume ? state.lyrics : LyricsData.empty,
+      lyricsLoading: !isMidStreamResume,
+      clearMvInfo: !keepExistingMv,
       clearMvError: true,
       clearError: true,
     );
 
-    unawaited(_updateDynamicPalette(track.thumbnail));
-    unawaited(_fetchSponsorSegments(track.videoId, seq));
+    if (!isMidStreamResume) {
+      unawaited(_updateDynamicPalette(track.thumbnail));
+      unawaited(_fetchSponsorSegments(track.videoId, seq));
+      // Fetch lyrics in parallel so lyrics appear immediately and never stay blank
+      unawaited(_fetchLyricsForTrack(track, seq: seq));
+    }
 
     try {
-      final stream = await _cache.resolveStream(track);
-      if (!mounted || seq != _playRequestSeq) return;
-
       final settings = _ref.read(settingsProvider);
-      await _audio.loadAndPlay(
-        track: track,
-        stream: stream,
-        volume: settings.volume,
-        speed: settings.playbackSpeed,
-        loudnessNormalization: settings.loudnessNormalization,
-        autoPlay: autoPlay,
-      );
-      await _audio.applyEqualizer(
-        enabled: settings.eqEnabled,
-        tenBandDb: settings.eqBands,
+      ResolvedStreamInfo? loadedStream;
+      Object? lastError;
+
+      // Up to 2 automatic attempts: if a cached file is corrupt or an IP-bound
+      // pre-warmed URL 403s on 5G, evict and re-resolve cleanly before failing.
+      for (var attempt = 0; attempt < 2; attempt++) {
+        final shouldForce = forceRefresh || attempt > 0;
+        ResolvedStreamInfo? candidate;
+        try {
+          candidate = await _cache.resolveStream(
+            track,
+            forceRefresh: shouldForce,
+          );
+          if (!mounted || seq != _playRequestSeq) return;
+
+          await _audio.loadAndPlay(
+            track: track,
+            stream: candidate,
+            volume: settings.volume,
+            speed: settings.playbackSpeed,
+            loudnessNormalization: settings.loudnessNormalization,
+            startPosition: startPosition,
+            autoPlay: autoPlay,
+          );
+          loadedStream = candidate;
+          break;
+        } catch (err) {
+          lastError = err;
+          if (!mounted || seq != _playRequestSeq) return;
+          if (candidate != null && candidate.isCached) {
+            await _cache.deleteCachedTrack(track.videoId);
+          }
+          _cache.invalidateStream(track.videoId);
+          if (err is InnerTubeException) {
+            _innertube.resetVisitorData();
+          }
+          if (attempt == 0) {
+            await Future<void>.delayed(const Duration(milliseconds: 250));
+          }
+        }
+      }
+
+      if (!mounted || seq != _playRequestSeq) return;
+      if (loadedStream == null) {
+        throw lastError ??
+            const InnerTubeException('Could not load audio stream');
+      }
+      final stream = loadedStream;
+      unawaited(
+        _audio.applyEqualizer(
+          enabled: settings.eqEnabled,
+          tenBandDb: settings.eqBands,
+        ),
       );
 
       if (!mounted || seq != _playRequestSeq) return;
@@ -429,10 +512,18 @@ class PlayerController extends StateNotifier<PlaybackUiState> {
       );
 
       // Record local play history & stats
-      unawaited(_ref.read(libraryProvider.notifier).recordPlay(track));
+      if (!isMidStreamResume) {
+        unawaited(_ref.read(libraryProvider.notifier).recordPlay(track));
+      }
 
-      // Fetch lyrics (also probes YT Music lyrics browseId)
-      unawaited(_fetchLyricsForTrack(track, seq: seq));
+      // Re-try lyrics if initial lookup returned empty and stream gave us exact duration
+      if (!state.lyricsLoading &&
+          !state.lyrics.synced &&
+          (state.lyrics.plain == null || state.lyrics.plain!.isEmpty) &&
+          stream.durationSeconds != null &&
+          stream.durationSeconds != track.durationSeconds) {
+        unawaited(_fetchLyricsForTrack(track, seq: seq));
+      }
 
       // Background auto-cache if enabled and not yet cached
       if (settings.autoCache && !stream.isCached) {
@@ -464,31 +555,88 @@ class PlayerController extends StateNotifier<PlaybackUiState> {
         );
       }
 
-      // Auto-load MV if MV mode is toggled on
+      // Auto-load MV if MV mode is toggled on (or start existing controller for same track)
       if (state.mvMode) {
-        unawaited(_loadMvForTrack(track));
+        if (keepExistingMv && state.mvController != null) {
+          unawaited(_seekMvController(startPosition ?? Duration.zero));
+          if (autoPlay) {
+            unawaited(state.mvController!.play());
+          }
+          _startMvDriftSync();
+        } else {
+          unawaited(_loadMvForTrack(track));
+        }
       }
 
       // If near end of queue and Autoplay is enabled, extend with Auto-Radio
       if (settings.autoplayEnabled &&
           state.queue.length - state.currentIndex <= 2) {
         unawaited(_populateAutoRadio(track, replaceUpcoming: false));
+      } else {
+        _schedulePrewarmNext();
       }
     } catch (e) {
       if (!mounted || seq != _playRequestSeq) return;
       state = state.copyWith(
         isLoadingTrack: false,
-        lyricsLoading: false,
         error: e.toString(),
       );
+    }
+  }
+
+  Future<void> _handlePlaybackError(Object error) async {
+    if (!mounted || _recoveringPlayback || state.isLoadingTrack) return;
+    final track = state.currentTrack;
+    if (track == null) return;
+    if (_midStreamRecoveryCount >= 2) {
+      state = state.copyWith(
+        isPlaying: false,
+        isBuffering: false,
+        error: 'Stream interrupted: $error',
+      );
+      return;
+    }
+
+    _recoveringPlayback = true;
+    _midStreamRecoveryCount++;
+    try {
+      final resumePos = _audio.currentPosition > Duration.zero
+          ? _audio.currentPosition
+          : state.position;
+      if (state.currentStream?.isCached == true) {
+        await _cache.deleteCachedTrack(track.videoId);
+      }
+      _cache.invalidateStream(track.videoId);
+      await _loadCurrentIndex(
+        autoPlay: true,
+        forceRefresh: true,
+        startPosition: resumePos,
+      );
+    } finally {
+      _recoveringPlayback = false;
     }
   }
 
   Future<void> togglePlayPause() async {
     final track = state.currentTrack;
     if (track == null) return;
-    if (state.currentStream == null && !state.isLoadingTrack) {
-      await _loadCurrentIndex(autoPlay: true);
+    if (state.isLoadingTrack) return;
+
+    final needsReload = state.currentStream == null ||
+        state.currentStream!.videoId != track.videoId ||
+        (state.error != null && state.error!.isNotEmpty) ||
+        _audio.processingState == ProcessingState.idle;
+    if (needsReload) {
+      await _loadCurrentIndex(
+        autoPlay: true,
+        forceRefresh: state.error != null && state.error!.isNotEmpty,
+      );
+      return;
+    }
+    if (_audio.processingState == ProcessingState.completed) {
+      await _audio.seek(Duration.zero);
+      await _audio.play();
+      await _seekMvController(Duration.zero);
       return;
     }
     if (state.isPlaying) {
@@ -504,9 +652,11 @@ class PlayerController extends StateNotifier<PlaybackUiState> {
         : (state.duration > Duration.zero && pos > state.duration
             ? state.duration
             : pos);
-    await _audio.seek(clamped);
     state = state.copyWith(position: clamped);
-    await _seekMvController(clamped);
+    await Future.wait([
+      _audio.seek(clamped),
+      _seekMvController(clamped, leadIfPlaying: true),
+    ]);
   }
 
   Future<void> skipToNext({bool fromAutoAdvance = false}) async {
@@ -629,6 +779,7 @@ class PlayerController extends StateNotifier<PlaybackUiState> {
           state = state.copyWith(queue: [...curQueue, ...additions]);
         }
         _scheduleQueuePersist();
+        _schedulePrewarmNext();
       }
     } catch (_) {
     } finally {
@@ -730,34 +881,44 @@ class PlayerController extends StateNotifier<PlaybackUiState> {
 
       final controller = VideoPlayerController.networkUrl(
         Uri.parse(info.streamUrl),
-        httpHeaders: const {
-          'User-Agent':
-              'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15',
+        httpHeaders: {
+          'User-Agent': info.userAgent ??
+              'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15',
         },
         videoPlayerOptions: VideoPlayerOptions(mixWithOthers: true),
       );
       await controller.initialize();
       await controller.setVolume(0.0); // Audio is driven by VeluneAudioHandler
-      await controller.setPlaybackSpeed(_ref.read(settingsProvider).playbackSpeed);
+      final baseSpeed = _ref.read(settingsProvider).playbackSpeed.clamp(0.5, 2.0);
+      await controller.setPlaybackSpeed(baseSpeed);
 
       if (!mounted || seq != _mvRequestSeq || !state.mvMode) {
         await controller.dispose();
         return;
       }
 
-      final pos = state.position;
-      if (pos > Duration.zero && pos < controller.value.duration) {
-        await controller.seekTo(pos);
-      }
-      if (state.isPlaying) {
-        await controller.play();
-      }
-
+      // Mount VideoPlayer texture before starting playback so Android Surface attaches cleanly
       state = state.copyWith(
         mvLoading: false,
         mvInfo: info,
         mvController: controller,
       );
+
+      final pos = _audio.player.position;
+      // Pre-lead seek by +400ms so the decoded first frame lands right on the beat
+      // instead of starting 1-1.5s behind while the HTTP range seek resolves.
+      if (pos > const Duration(milliseconds: 600) &&
+          pos < controller.value.duration) {
+        final leadMs = (pos.inMilliseconds + 400)
+            .clamp(0, controller.value.duration.inMilliseconds - 400);
+        _lastMvSeekAt = DateTime.now();
+        await controller.seekTo(Duration(milliseconds: leadMs));
+      }
+      if (!mounted || seq != _mvRequestSeq || !state.mvMode) return;
+      _attachMvBufferRecoveryListener(controller);
+      if (state.isPlaying) {
+        await controller.play();
+      }
       _startMvDriftSync();
     } catch (e) {
       if (!mounted || seq != _mvRequestSeq) return;
@@ -768,45 +929,193 @@ class PlayerController extends StateNotifier<PlaybackUiState> {
     }
   }
 
-  void _startMvDriftSync() {
-    _mvSyncTimer?.cancel();
-    _mvSyncTimer = Timer.periodic(const Duration(milliseconds: 900), (_) async {
-      final ctrl = state.mvController;
-      if (ctrl == null || !ctrl.value.isInitialized || !state.mvMode) return;
-      final audioMs = state.position.inMilliseconds;
-      final videoMs = ctrl.value.position.inMilliseconds;
-      final videoDurMs = ctrl.value.duration.inMilliseconds;
-      if (videoDurMs > 0 && audioMs < videoDurMs - 500) {
-        if ((audioMs - videoMs).abs() > 420) {
-          await ctrl.seekTo(Duration(milliseconds: audioMs));
-        }
+  void _schedulePrewarmNext() {
+    _prewarmTimer?.cancel();
+    _prewarmTimer = Timer(const Duration(milliseconds: 1400), () {
+      if (!mounted) return;
+      final nextIdx = state.currentIndex + 1;
+      if (nextIdx >= 0 && nextIdx < state.queue.length) {
+        unawaited(_cache.prewarmTrack(state.queue[nextIdx]));
       }
     });
+  }
+
+  /// Pure proportional PLL controller for MV-to-audio synchronization.
+  /// Avoids hardware decoder flushes on small/medium drift while closing 1-1.5s
+  /// delays in ~4-5 seconds instead of ~25 seconds.
+  static MvSyncDecision computeMvSyncAction({
+    required int audioMs,
+    required int videoMs,
+    required double baseSpeed,
+    required bool canHardSeek,
+  }) {
+    final driftMs = audioMs - videoMs;
+    final absDrift = driftMs.abs();
+
+    if (absDrift > 1800 && canHardSeek) {
+      // Lead-compensate hard-seek by +350ms to absorb keyframe decode latency
+      return MvSyncDecision(
+        hardSeek: true,
+        seekTargetMs: audioMs + 350,
+        targetSpeed: baseSpeed,
+      );
+    }
+    if (absDrift > 1100) {
+      final mult = driftMs > 0 ? 1.32 : 0.68;
+      return MvSyncDecision(
+        hardSeek: false,
+        seekTargetMs: audioMs,
+        targetSpeed: (baseSpeed * mult).clamp(0.5, 2.0),
+      );
+    }
+    if (absDrift > 400) {
+      final mult = driftMs > 0 ? 1.18 : 0.82;
+      return MvSyncDecision(
+        hardSeek: false,
+        seekTargetMs: audioMs,
+        targetSpeed: (baseSpeed * mult).clamp(0.5, 2.0),
+      );
+    }
+    if (absDrift > 120) {
+      final mult = driftMs > 0 ? 1.08 : 0.92;
+      return MvSyncDecision(
+        hardSeek: false,
+        seekTargetMs: audioMs,
+        targetSpeed: (baseSpeed * mult).clamp(0.5, 2.0),
+      );
+    }
+    return MvSyncDecision(
+      hardSeek: false,
+      seekTargetMs: audioMs,
+      targetSpeed: baseSpeed,
+    );
+  }
+
+  void _attachMvBufferRecoveryListener(VideoPlayerController ctrl) {
+    _mvWasBuffering = ctrl.value.isBuffering;
+    void onValue() {
+      final buffering = ctrl.value.isBuffering;
+      if (_mvWasBuffering && !buffering && state.mvMode && state.isPlaying) {
+        // Trigger immediate drift resync right after a mobile-network buffer dip
+        unawaited(_runMvDriftTick());
+      }
+      _mvWasBuffering = buffering;
+    }
+
+    _mvBufferingListener = onValue;
+    ctrl.addListener(onValue);
+  }
+
+  void _startMvDriftSync() {
+    _mvSyncTimer?.cancel();
+    _mvSyncTimer = Timer.periodic(
+      const Duration(milliseconds: 700),
+      (_) => unawaited(_runMvDriftTick()),
+    );
+  }
+
+  Future<void> _runMvDriftTick() async {
+    if (_mvSeeking || !mounted) return;
+    final ctrl = state.mvController;
+    if (ctrl == null || !ctrl.value.isInitialized || !state.mvMode) return;
+    if (ctrl.value.isBuffering) return;
+
+    if (!state.isPlaying) {
+      if (ctrl.value.isPlaying) {
+        unawaited(ctrl.pause());
+      }
+      return;
+    }
+
+    if (!ctrl.value.isPlaying) {
+      unawaited(ctrl.play());
+      return;
+    }
+
+    final audioMs = _audio.player.position.inMilliseconds;
+    final liveVideoPos = await ctrl.position;
+    if (!mounted || state.mvController != ctrl) return;
+    final videoMs = (liveVideoPos ?? ctrl.value.position).inMilliseconds;
+    final videoDurMs = ctrl.value.duration.inMilliseconds;
+    if (videoDurMs <= 0 || audioMs >= videoDurMs - 600) return;
+
+    final baseSpeed = _ref.read(settingsProvider).playbackSpeed.clamp(0.5, 2.0);
+    final canHardSeek =
+        DateTime.now().difference(_lastMvSeekAt) >= const Duration(seconds: 5);
+    final decision = computeMvSyncAction(
+      audioMs: audioMs,
+      videoMs: videoMs,
+      baseSpeed: baseSpeed,
+      canHardSeek: canHardSeek,
+    );
+
+    if (decision.hardSeek) {
+      _mvSeeking = true;
+      _lastMvSeekAt = DateTime.now();
+      try {
+        if ((ctrl.value.playbackSpeed - baseSpeed).abs() > 0.01) {
+          await ctrl.setPlaybackSpeed(baseSpeed);
+        }
+        final clampedTarget =
+            decision.seekTargetMs.clamp(0, videoDurMs - 400);
+        await ctrl.seekTo(Duration(milliseconds: clampedTarget));
+        if (state.isPlaying && !ctrl.value.isPlaying) {
+          await ctrl.play();
+        }
+      } finally {
+        _mvSeeking = false;
+      }
+    } else if ((ctrl.value.playbackSpeed - decision.targetSpeed).abs() > 0.01) {
+      await ctrl.setPlaybackSpeed(decision.targetSpeed);
+    }
   }
 
   void _syncMvPlayPause(bool playing) {
     final ctrl = state.mvController;
     if (ctrl == null || !ctrl.value.isInitialized) return;
     if (playing && !ctrl.value.isPlaying) {
-      ctrl.play();
+      unawaited(ctrl.play());
     } else if (!playing && ctrl.value.isPlaying) {
-      ctrl.pause();
+      unawaited(ctrl.pause());
     }
   }
 
-  Future<void> _seekMvController(Duration pos) async {
+  Future<void> _seekMvController(
+    Duration pos, {
+    bool leadIfPlaying = false,
+  }) async {
     final ctrl = state.mvController;
     if (ctrl == null || !ctrl.value.isInitialized) return;
-    if (pos < ctrl.value.duration) {
-      await ctrl.seekTo(pos);
+    final dur = ctrl.value.duration;
+    if (dur <= Duration.zero || pos >= dur) return;
+    final targetMs = leadIfPlaying && state.isPlaying
+        ? (pos.inMilliseconds + 250).clamp(0, dur.inMilliseconds - 200)
+        : pos.inMilliseconds.clamp(0, dur.inMilliseconds - 200);
+    _mvSeeking = true;
+    _lastMvSeekAt = DateTime.now();
+    try {
+      await ctrl.seekTo(Duration(milliseconds: targetMs));
+      if (state.isPlaying && !ctrl.value.isPlaying) {
+        await ctrl.play();
+      }
+    } finally {
+      _mvSeeking = false;
     }
   }
 
   Future<void> _disposeMvController() async {
     _mvSyncTimer?.cancel();
     _mvSyncTimer = null;
+    _mvSeeking = false;
+    _mvWasBuffering = false;
     final ctrl = state.mvController;
     if (ctrl != null) {
+      if (_mvBufferingListener != null) {
+        try {
+          ctrl.removeListener(_mvBufferingListener!);
+        } catch (_) {}
+        _mvBufferingListener = null;
+      }
       state = state.copyWith(clearMvController: true);
       try {
         await ctrl.dispose();
@@ -988,6 +1297,7 @@ class PlayerController extends StateNotifier<PlaybackUiState> {
     }
     _sleepTimer?.cancel();
     _mvSyncTimer?.cancel();
+    _prewarmTimer?.cancel();
     _queueSaveDebounce?.cancel();
     state.mvController?.dispose();
     super.dispose();

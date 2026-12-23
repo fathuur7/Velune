@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
@@ -5,7 +6,11 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:velune_mobile/core/models/music_models.dart';
 import 'package:velune_mobile/core/theme/color_extractor.dart';
 import 'package:velune_mobile/core/theme/velune_theme.dart';
+import 'package:velune_mobile/core/utils/artwork_url.dart';
+import 'package:velune_mobile/core/utils/text_sanitizer.dart';
+import 'package:velune_mobile/providers/player_provider.dart';
 import 'package:velune_mobile/services/auth_service.dart';
+import 'package:velune_mobile/services/cache_service.dart';
 import 'package:velune_mobile/services/database_service.dart';
 import 'package:velune_mobile/services/innertube_client.dart';
 import 'package:velune_mobile/services/listenbrainz_service.dart';
@@ -178,7 +183,32 @@ void main() {
         InnerTubeClient.upscaleThumbnailUrl(
           'https://lh3.googleusercontent.com/abc=w60-h60-l90-rj',
         ),
-        'https://lh3.googleusercontent.com/abc=w544-h544-l90-rj',
+        'https://lh3.googleusercontent.com/abc=w1200-h1200-l90-rj',
+      );
+      expect(
+        InnerTubeClient.upscaleThumbnailUrl(
+          'https://i.ytimg.com/vi/dQw4w9WgXcQ/sddefault.jpg?sqp=-oaymwEWCJADEOoC',
+        ),
+        'https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg',
+      );
+      expect(
+        highResArtworkCandidates(
+          'https://i.ytimg.com/vi/dQw4w9WgXcQ/sddefault.jpg?sqp=-oaymwEWCJADEOoC',
+        ),
+        [
+          'https://i.ytimg.com/vi/dQw4w9WgXcQ/maxresdefault.jpg',
+          'https://i.ytimg.com/vi/dQw4w9WgXcQ/sddefault.jpg',
+          'https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg',
+          'https://i.ytimg.com/vi/dQw4w9WgXcQ/sddefault.jpg?sqp=-oaymwEWCJADEOoC',
+        ],
+      );
+      expect(
+        isLetterboxedYtThumb('https://i.ytimg.com/vi/dQw4w9WgXcQ/maxresdefault.jpg'),
+        isFalse,
+      );
+      expect(
+        isLetterboxedYtThumb('https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg'),
+        isTrue,
       );
 
       final mrlir = <String, dynamic>{
@@ -237,7 +267,41 @@ void main() {
       expect(track.title, 'Midnight City');
       expect(track.artists.first.name, 'M83');
       expect(track.durationSeconds, 243);
-      expect(track.thumbnail.endsWith('=w544-h544-l90-rj'), isTrue);
+      expect(track.thumbnail.endsWith('=w1200-h1200-l90-rj'), isTrue);
+
+      // Verify itemSectionRenderer search wrapper unwrapping
+      final searchResp = <String, dynamic>{
+        'contents': {
+          'tabbedSearchResultsRenderer': {
+            'tabs': [
+              {
+                'tabRenderer': {
+                  'content': {
+                    'sectionListRenderer': {
+                      'contents': [
+                        {
+                          'itemSectionRenderer': {
+                            'contents': [
+                              {'musicResponsiveListItemRenderer': mrlir},
+                            ],
+                          },
+                        },
+                      ],
+                    },
+                  },
+                },
+              },
+            ],
+          },
+        },
+      };
+      final parsedSections = InnerTubeClient.parseSearchSections(searchResp);
+      expect(parsedSections.length, 1);
+      expect(parsedSections.first.items.length, 1);
+      expect(
+        (parsedSections.first.items.first as SongBrowseItem).track.videoId,
+        'abc123XYZ00',
+      );
     });
   });
 
@@ -378,6 +442,230 @@ void main() {
       expect(q.repeat, RepeatMode.all);
 
       await db.close();
+    });
+  });
+
+  group('TextSanitizer & Emoji Stripping', () {
+    test('strips Unicode emojis while preserving Latin, Hangul, and Kana', () {
+      expect(stripEmojis('GLOOMY DAY SOUNDTRACKS 🌧'), 'GLOOMY DAY SOUNDTRACKS');
+      expect(stripEmojis('Favorit selamanya! 🫶'), 'Favorit selamanya!');
+      expect(stripEmojis('Rain + Feels 🌧️🎶'), 'Rain + Feels');
+      expect(stripEmojis('사랑해 ❤️'), '사랑해');
+      expect(stripEmojis('ありがとう 🎵'), 'ありがとう');
+      expect(stripEmojis('1️⃣ Top Hits 🔥✨'), 'Top Hits');
+    });
+
+    test('inherits artist from Artist top result for artist-less sub-tracks', () {
+      final resp = <String, dynamic>{
+        'contents': {
+          'tabbedSearchResultsRenderer': {
+            'tabs': [
+              {
+                'tabRenderer': {
+                  'content': {
+                    'sectionListRenderer': {
+                      'contents': [
+                        {
+                          'musicCardShelfRenderer': {
+                            'header': {
+                              'musicCardShelfHeaderBasicRenderer': {
+                                'title': {
+                                  'runs': [
+                                    {'text': 'Top result ✨'},
+                                  ],
+                                },
+                              },
+                            },
+                            'title': {
+                              'runs': [
+                                {
+                                  'text': 'IVE',
+                                  'navigationEndpoint': {
+                                    'browseEndpoint': {
+                                      'browseId': 'UCive123',
+                                      'browseEndpointContextSupportedConfigs': {
+                                        'browseEndpointContextMusicConfig': {
+                                          'pageType': 'MUSIC_PAGE_TYPE_ARTIST',
+                                        },
+                                      },
+                                    },
+                                  },
+                                },
+                              ],
+                            },
+                            'subtitle': {
+                              'runs': [
+                                {'text': 'Artist • 4.6M subscribers'},
+                              ],
+                            },
+                            'contents': [
+                              {
+                                'musicResponsiveListItemRenderer': {
+                                  'playlistItemData': {'videoId': 'subTrack001'},
+                                  'flexColumns': [
+                                    {
+                                      'musicResponsiveListItemFlexColumnRenderer': {
+                                        'text': {
+                                          'runs': [
+                                            {'text': 'ELEVEN 🎵'},
+                                          ],
+                                        },
+                                      },
+                                    },
+                                    {
+                                      'musicResponsiveListItemFlexColumnRenderer': {
+                                        'text': {
+                                          'runs': [
+                                            {'text': 'Song'},
+                                            {'text': ' • '},
+                                            {'text': '380M plays'},
+                                          ],
+                                        },
+                                      },
+                                    },
+                                  ],
+                                },
+                              },
+                            ],
+                          },
+                        },
+                      ],
+                    },
+                  },
+                },
+              },
+            ],
+          },
+        },
+      };
+
+      final sections = InnerTubeClient.parseSearchSections(resp);
+      expect(sections.length, 1);
+      expect(sections.first.title, 'Top result');
+      expect(sections.first.items.length, 2);
+      final subSong = sections.first.items[1] as SongBrowseItem;
+      expect(subSong.track.title, 'ELEVEN');
+      expect(subSong.track.artistDisplay, 'IVE');
+    });
+  });
+
+  group('MV Proportional PLL Sync', () {
+    test('locks base speed inside 120ms deadband and scales catch-up tiers cleanly', () {
+      final locked = PlayerController.computeMvSyncAction(
+        audioMs: 30050,
+        videoMs: 30000,
+        baseSpeed: 1.0,
+        canHardSeek: true,
+      );
+      expect(locked.hardSeek, isFalse);
+      expect(locked.targetSpeed, closeTo(1.0, 1e-6));
+
+      final gentle = PlayerController.computeMvSyncAction(
+        audioMs: 30250,
+        videoMs: 30000,
+        baseSpeed: 1.0,
+        canHardSeek: true,
+      );
+      expect(gentle.hardSeek, isFalse);
+      expect(gentle.targetSpeed, closeTo(1.08, 1e-6));
+
+      final brisk = PlayerController.computeMvSyncAction(
+        audioMs: 30800,
+        videoMs: 30000,
+        baseSpeed: 1.0,
+        canHardSeek: true,
+      );
+      expect(brisk.hardSeek, isFalse);
+      expect(brisk.targetSpeed, closeTo(1.18, 1e-6));
+
+      final fast = PlayerController.computeMvSyncAction(
+        audioMs: 31500,
+        videoMs: 30000,
+        baseSpeed: 1.0,
+        canHardSeek: true,
+      );
+      expect(fast.hardSeek, isFalse);
+      expect(fast.targetSpeed, closeTo(1.32, 1e-6));
+
+      final seek = PlayerController.computeMvSyncAction(
+        audioMs: 32500,
+        videoMs: 30000,
+        baseSpeed: 1.0,
+        canHardSeek: true,
+      );
+      expect(seek.hardSeek, isTrue);
+      expect(seek.seekTargetMs, 32850);
+
+      // Respect cooldown: fall back to fast smooth catch-up instead of flush-looping
+      final cooldown = PlayerController.computeMvSyncAction(
+        audioMs: 32500,
+        videoMs: 30000,
+        baseSpeed: 1.0,
+        canHardSeek: false,
+      );
+      expect(cooldown.hardSeek, isFalse);
+      expect(cooldown.targetSpeed, closeTo(1.32, 1e-6));
+    });
+  });
+
+  group('Audio Stream Ranking & Cache Validation', () {
+    test('ranks adaptive Opus/AAC ahead of muxed MP4 fallback candidates', () {
+      final ranked = InnerTubeClient.rankDirectAudioFormats(
+        [
+          {
+            'mimeType': 'audio/mp4; codecs="mp4a.40.2"',
+            'averageBitrate': 128000,
+            'url': 'https://cdn.example/aac128.m4a',
+          },
+          {
+            'mimeType': 'audio/webm; codecs="opus"',
+            'averageBitrate': 140000,
+            'url': 'https://cdn.example/opus140.webm',
+          },
+        ],
+        muxedFormats: [
+          {
+            'mimeType': 'video/mp4; codecs="avc1.42001E, mp4a.40.2"',
+            'bitrate': 600000,
+            'url': 'https://cdn.example/itag18.mp4',
+          },
+        ],
+        preferAac: false,
+      );
+
+      expect(ranked.length, 3);
+      expect(ranked[0].url, 'https://cdn.example/opus140.webm');
+      expect(ranked[1].url, 'https://cdn.example/aac128.m4a');
+      expect(ranked[2].url, 'https://cdn.example/itag18.mp4');
+    });
+
+    test('rejects tiny, HTML, and HLS m3u8 files while accepting binary audio',
+        () async {
+      final dir = await Directory.systemTemp.createTemp('onda_cache_test_');
+      try {
+        final tiny = File('${dir.path}/tiny.webm')
+          ..writeAsBytesSync(List<int>.filled(512, 0x1a));
+        expect(CacheService.isValidCachedAudioFile(tiny), isFalse);
+
+        final hls = File('${dir.path}/hls.audio')
+          ..writeAsStringSync('#EXTM3U\n${'x' * 5000}');
+        expect(CacheService.isValidCachedAudioFile(hls), isFalse);
+
+        final html = File('${dir.path}/err.m4a')
+          ..writeAsStringSync('<!DOCTYPE html>${'a' * 5000}');
+        expect(CacheService.isValidCachedAudioFile(html), isFalse);
+
+        final validBytes = Uint8List(8192);
+        validBytes[0] = 0x1A;
+        validBytes[1] = 0x45;
+        validBytes[2] = 0xDF;
+        validBytes[3] = 0xA3;
+        final valid = File('${dir.path}/good.webm')
+          ..writeAsBytesSync(validBytes);
+        expect(CacheService.isValidCachedAudioFile(valid), isTrue);
+      } finally {
+        await dir.delete(recursive: true);
+      }
     });
   });
 

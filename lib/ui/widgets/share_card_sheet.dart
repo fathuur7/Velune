@@ -9,7 +9,9 @@ import 'package:share_plus/share_plus.dart';
 import '../../core/models/music_models.dart';
 import '../../core/theme/velune_theme.dart';
 import '../../providers/settings_provider.dart';
+import 'onda_mark.dart';
 import 'velune_artwork.dart';
+import 'velune_pill_chip.dart';
 
 Future<void> showShareCardSheet(
   BuildContext context, {
@@ -64,7 +66,7 @@ class _ShareCardSheetState extends ConsumerState<_ShareCardSheet> {
       final dir = await getTemporaryDirectory();
       final outPath = p.join(
         dir.path,
-        'velune_share_${widget.track.videoId}_${DateTime.now().millisecondsSinceEpoch}.png',
+        'onda_share_${widget.track.videoId}_${DateTime.now().millisecondsSinceEpoch}.png',
       );
       final file = File(outPath);
       await file.writeAsBytes(byteData.buffer.asUint8List());
@@ -72,7 +74,7 @@ class _ShareCardSheetState extends ConsumerState<_ShareCardSheet> {
       await Share.shareXFiles(
         [XFile(file.path)],
         text:
-            '${widget.track.title} — ${widget.track.artistDisplay}\nhttps://music.youtube.com/watch?v=${widget.track.videoId}',
+            '${widget.track.title} - ${widget.track.artistDisplay}\nhttps://music.youtube.com/watch?v=${widget.track.videoId}',
       );
     } catch (e) {
       if (mounted) {
@@ -110,7 +112,9 @@ class _ShareCardSheetState extends ConsumerState<_ShareCardSheet> {
               children: [
                 const Expanded(
                   child: Text(
-                    'Velune Share Card',
+                    'Share Card',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       fontSize: 17,
                       fontWeight: FontWeight.w600,
@@ -118,17 +122,24 @@ class _ShareCardSheetState extends ConsumerState<_ShareCardSheet> {
                     ),
                   ),
                 ),
-                FilterChip(
-                  label: const Text('Obsidian'),
+                const SizedBox(width: 8),
+                VelunePillChip(
+                  label: 'Noir',
                   selected: _darkObsidian,
-                  onSelected: (v) => setState(() => _darkObsidian = v),
+                  palette: palette,
+                  compact: true,
+                  unselectedBackground: VeluneColors.bgElevated,
+                  onTap: () => setState(() => _darkObsidian = !_darkObsidian),
                 ),
                 if (hasLyric) ...[
-                  const SizedBox(width: 8),
-                  FilterChip(
-                    label: const Text('Lyric'),
+                  const SizedBox(width: 6),
+                  VelunePillChip(
+                    label: 'Lyric',
                     selected: _includeLyric,
-                    onSelected: (v) => setState(() => _includeLyric = v),
+                    palette: palette,
+                    compact: true,
+                    unselectedBackground: VeluneColors.bgElevated,
+                    onTap: () => setState(() => _includeLyric = !_includeLyric),
                   ),
                 ],
               ],
@@ -144,12 +155,12 @@ class _ShareCardSheetState extends ConsumerState<_ShareCardSheet> {
                     begin: Alignment.topLeft,
                     end: Alignment.bottomRight,
                     colors: _darkObsidian
-                        ? const [Color(0xFF171715), Color(0xFF0B0B0A)]
+                        ? const [Color(0xFF141922), Color(0xFF080A0E)]
                         : [palette.tonalHi, palette.tonalMid, palette.tonalLo],
                   ),
-                  borderRadius: BorderRadius.circular(22),
+                  borderRadius: BorderRadius.circular(26),
                   border: Border.all(
-                    color: Colors.white.withValues(alpha: 0.12),
+                    color: Colors.white.withValues(alpha: 0.1),
                   ),
                 ),
                 child: Column(
@@ -221,32 +232,27 @@ class _ShareCardSheetState extends ConsumerState<_ShareCardSheet> {
                     const SizedBox(height: 22),
                     Row(
                       children: [
-                        ClipRRect(
-                          borderRadius: BorderRadius.circular(6),
-                          child: Image.asset(
-                            'assets/icon/velune_icon.png',
-                            width: 20,
-                            height: 20,
-                          ),
-                        ),
-                        const SizedBox(width: 8),
+                        OndaMark(size: 24, accentColor: palette.accent),
+                        const SizedBox(width: 9),
                         Text(
-                          'VELUNE',
+                          'ONDA',
                           style: TextStyle(
                             color: palette.accent,
-                            fontSize: 11,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: 2.2,
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 2.8,
                           ),
                         ),
                         const Spacer(),
-                        Text(
-                          widget.track.album?.name ?? 'YouTube Music',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            color: VeluneColors.ink3,
-                            fontSize: 11,
+                        Flexible(
+                          child: Text(
+                            widget.track.album?.name ?? 'YouTube Music',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: VeluneColors.ink3,
+                              fontSize: 11,
+                            ),
                           ),
                         ),
                       ],

@@ -91,11 +91,10 @@ class _QueueSheet extends ConsumerWidget {
             ),
             Container(
               margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
               decoration: BoxDecoration(
                 color: VeluneColors.bgMain,
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: VeluneColors.hairline),
+                borderRadius: BorderRadius.circular(18),
               ),
               child: Row(
                 children: [
@@ -143,7 +142,12 @@ class _QueueSheet extends ConsumerWidget {
                     )
                   : ReorderableListView.builder(
                       scrollController: scrollCtrl,
-                      padding: const EdgeInsets.fromLTRB(10, 4, 10, 24),
+                      padding: EdgeInsets.fromLTRB(
+                        10,
+                        4,
+                        10,
+                        28 + MediaQuery.of(context).padding.bottom,
+                      ),
                       itemCount: player.queue.length,
                       onReorder: (oldIndex, newIndex) => ref
                           .read(playerProvider.notifier)

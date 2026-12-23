@@ -7,6 +7,7 @@ import '../../providers/library_provider.dart';
 import '../../providers/player_provider.dart';
 import '../../providers/settings_provider.dart';
 import '../screens/detail_screens.dart';
+import 'onda_icons.dart';
 import 'share_card_sheet.dart';
 import 'velune_artwork.dart';
 
@@ -49,16 +50,13 @@ class TrackTile extends ConsumerWidget {
         track,
         onRemoveFromPlaylist: onRemoveFromPlaylist,
       ),
-      borderRadius: BorderRadius.circular(12),
+      borderRadius: BorderRadius.circular(16),
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 180),
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
         decoration: BoxDecoration(
-          color: isActive ? palette.pillBg : Colors.transparent,
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(
-            color: isActive ? palette.pillBorder : Colors.transparent,
-          ),
+          color: isActive ? palette.accent.withValues(alpha: 0.12) : Colors.transparent,
+          borderRadius: BorderRadius.circular(16),
         ),
         child: Row(
           children: [
@@ -85,14 +83,14 @@ class TrackTile extends ConsumerWidget {
             Stack(
               alignment: Alignment.center,
               children: [
-                VeluneArtwork(url: track.thumbnail, size: 48, radius: 9),
+                VeluneArtwork(url: track.thumbnail, size: 48, radius: 12),
                 if (isActive && indexNumber == null)
                   Container(
                     width: 48,
                     height: 48,
                     decoration: BoxDecoration(
-                      color: Colors.black.withValues(alpha: 0.55),
-                      borderRadius: BorderRadius.circular(9),
+                      color: Colors.black.withValues(alpha: 0.56),
+                      borderRadius: BorderRadius.circular(12),
                     ),
                     alignment: Alignment.center,
                     child: PlayingBarsIndicator(
@@ -197,18 +195,18 @@ class TrackTile extends ConsumerWidget {
               trailingExtra!,
             ],
             IconButton(
-              icon: Icon(
-                isLiked ? Icons.favorite_rounded : Icons.favorite_border_rounded,
-                size: 19,
+              icon: OndaIcon(
+                isLiked ? OndaGlyph.heartFilled : OndaGlyph.heart,
+                size: 18,
                 color: isLiked ? VeluneColors.likePink : VeluneColors.ink3,
               ),
               visualDensity: VisualDensity.compact,
               onPressed: () => ref.read(libraryProvider.notifier).toggleLike(track),
             ),
             IconButton(
-              icon: const Icon(
-                Icons.more_vert_rounded,
-                size: 19,
+              icon: const OndaIcon(
+                OndaGlyph.moreHoriz,
+                size: 18,
                 color: VeluneColors.ink2,
               ),
               visualDensity: VisualDensity.compact,
@@ -383,7 +381,7 @@ Future<void> showTrackActionsSheet(
                 ),
               _ActionRow(
                 icon: Icons.ios_share_rounded,
-                label: 'Create Velune Share Card',
+                label: 'Create Onda Share Card',
                 onTap: () {
                   Navigator.pop(ctx);
                   showShareCardSheet(context, track: track);

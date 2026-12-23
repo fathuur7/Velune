@@ -7,6 +7,7 @@ import '../../providers/player_provider.dart';
 import '../../providers/service_providers.dart';
 import '../../providers/settings_provider.dart';
 import '../widgets/eq_sheet.dart';
+import '../widgets/onda_mark.dart';
 import '../widgets/ytm_login_sheet.dart';
 
 class SettingsScreen extends ConsumerStatefulWidget {
@@ -69,7 +70,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     return Scaffold(
       appBar: AppBar(title: const Text('Settings')),
       body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 40),
+        padding: EdgeInsets.fromLTRB(
+          16,
+          8,
+          16,
+          44 + MediaQuery.of(context).padding.bottom,
+        ),
         children: [
           _SectionTitle('Playback & Audio'),
           _SettingsCard(
@@ -145,7 +151,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               SwitchListTile(
                 title: const Text('Dynamic Album Color Theme'),
                 subtitle: const Text(
-                  'Tint Velune surfaces from the currently playing cover art',
+                  'Tint Onda surfaces from the currently playing cover art',
                   style: TextStyle(color: VeluneColors.ink2, fontSize: 12),
                 ),
                 value: settings.dynamicTheme,
@@ -319,13 +325,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             ],
           ),
 
-          _SectionTitle('About Velune Mobile'),
+          _SectionTitle('About Onda'),
           _SettingsCard(
-            children: const [
+            children: [
               ListTile(
-                title: Text('Velune Mobile'),
-                subtitle: Text(
-                  'v0.1.0 · Cross-platform Android & iOS client built with Flutter, InnerTube, MediaSession, and offline Hangul/Kana romanization.',
+                leading: OndaMark(size: 38, accentColor: palette.accent),
+                title: const Text('Onda'),
+                subtitle: const Text(
+                  'v0.1.0 · Cross-platform Android & iOS music client built with Flutter, InnerTube, MediaSession, fullscreen MV, and offline Hangul/Kana romanization.',
                   style: TextStyle(color: VeluneColors.ink2, fontSize: 12),
                 ),
               ),
@@ -367,8 +374,7 @@ class _SettingsCard extends StatelessWidget {
     return Container(
       decoration: BoxDecoration(
         color: VeluneColors.bgSurface,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: VeluneColors.hairline),
+        borderRadius: BorderRadius.circular(20),
       ),
       clipBehavior: Clip.antiAlias,
       child: Column(children: children),

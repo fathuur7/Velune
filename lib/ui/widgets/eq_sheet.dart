@@ -6,6 +6,7 @@ import '../../core/theme/velune_theme.dart';
 import '../../core/utils/formatters.dart';
 import '../../providers/player_provider.dart';
 import '../../providers/settings_provider.dart';
+import 'velune_pill_chip.dart';
 
 Future<void> showAudioStudioSheet(BuildContext context) {
   return showModalBottomSheet<void>(
@@ -26,6 +27,8 @@ class _AudioStudioSheet extends ConsumerWidget {
     final sleepTimer = ref.watch(playerProvider.select((s) => s.sleepTimer));
     final playerCtrl = ref.read(playerProvider.notifier);
 
+    final bottomInset = MediaQuery.of(context).padding.bottom;
+
     return DraggableScrollableSheet(
       initialChildSize: 0.78,
       minChildSize: 0.45,
@@ -34,7 +37,7 @@ class _AudioStudioSheet extends ConsumerWidget {
       builder: (_, scrollCtrl) {
         return ListView(
           controller: scrollCtrl,
-          padding: const EdgeInsets.fromLTRB(18, 12, 18, 28),
+          padding: EdgeInsets.fromLTRB(18, 12, 18, 28 + bottomInset),
           children: [
             Center(
               child: Container(
@@ -87,20 +90,12 @@ class _AudioStudioSheet extends ConsumerWidget {
                   final selected = settings.eqPreset == preset;
                   return Padding(
                     padding: const EdgeInsets.only(right: 8),
-                    child: ChoiceChip(
-                      label: Text(preset),
+                    child: VelunePillChip(
+                      label: preset,
                       selected: selected,
-                      selectedColor: palette.pillBg,
-                      side: BorderSide(
-                        color:
-                            selected ? palette.pillBorder : VeluneColors.hairline,
-                      ),
-                      labelStyle: TextStyle(
-                        color: selected ? palette.accent : VeluneColors.ink2,
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w600,
-                      ),
-                      onSelected: (_) {
+                      palette: palette,
+                      unselectedBackground: VeluneColors.bgElevated,
+                      onTap: () {
                         playerCtrl.setEqualizer(
                           enabled: true,
                           preset: preset,
@@ -118,8 +113,7 @@ class _AudioStudioSheet extends ConsumerWidget {
               padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 14),
               decoration: BoxDecoration(
                 color: VeluneColors.bgMain,
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: VeluneColors.hairline),
+                borderRadius: BorderRadius.circular(20),
               ),
               child: Opacity(
                 opacity: settings.eqEnabled ? 1.0 : 0.45,
@@ -267,16 +261,14 @@ class _AudioStudioSheet extends ConsumerWidget {
     required TonalPalette palette,
     required VoidCallback onTap,
   }) {
-    return ChoiceChip(
-      label: Text(label),
-      selected: active,
-      selectedColor: palette.pillBg,
-      side: BorderSide(color: active ? palette.pillBorder : VeluneColors.hairline),
-      labelStyle: TextStyle(
-        color: active ? palette.accent : VeluneColors.ink2,
-        fontSize: 12.5,
+    return IntrinsicWidth(
+      child: VelunePillChip(
+        label: label,
+        selected: active,
+        palette: palette,
+        unselectedBackground: VeluneColors.bgElevated,
+        onTap: onTap,
       ),
-      onSelected: (_) => onTap(),
     );
   }
 }

@@ -10,18 +10,21 @@ import '../../providers/library_provider.dart';
 import '../../providers/player_provider.dart';
 import '../../providers/settings_provider.dart';
 import '../widgets/eq_sheet.dart';
+import '../widgets/onda_icons.dart';
 import '../widgets/queue_sheet.dart';
 import '../widgets/share_card_sheet.dart';
 import '../widgets/squiggly_slider.dart';
 import '../widgets/track_tile.dart';
 import '../widgets/velune_artwork.dart';
+import '../widgets/velune_pill_chip.dart';
 import 'detail_screens.dart';
+import 'fullscreen_mv_screen.dart';
 
 Future<void> openNowPlayingScreen(BuildContext context) {
   return Navigator.of(context).push(
     PageRouteBuilder<void>(
       opaque: true,
-      transitionDuration: const Duration(milliseconds: 280),
+      transitionDuration: const Duration(milliseconds: 300),
       reverseTransitionDuration: const Duration(milliseconds: 240),
       pageBuilder: (_, __, ___) => const NowPlayingScreen(),
       transitionsBuilder: (_, anim, __, child) {
@@ -105,6 +108,7 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
     final settings = ref.watch(settingsProvider);
     final palette = ref.watch(activePaletteProvider);
     final track = player.currentTrack;
+    final media = MediaQuery.of(context);
 
     if (track == null) {
       return Scaffold(
@@ -121,9 +125,10 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
 
     final adjustedMs = player.position.inMilliseconds + settings.lyricsOffsetMs;
     final activeIdx = _activeLyricIndex(player.lyrics, adjustedMs);
-    final activeLine = (activeIdx >= 0 && activeIdx < player.lyrics.lines.length)
-        ? player.lyrics.lines[activeIdx]
-        : null;
+    final activeLine =
+        (activeIdx >= 0 && activeIdx < player.lyrics.lines.length)
+            ? player.lyrics.lines[activeIdx]
+            : null;
 
     // Android Picture-in-Picture minimal MV view
     if (_inPip && _stageMode == _StageMode.mv) {
@@ -150,7 +155,8 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
                 right: 8,
                 bottom: 8,
                 child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                   decoration: BoxDecoration(
                     color: Colors.black.withValues(alpha: 0.65),
                     borderRadius: BorderRadius.circular(8),
@@ -196,419 +202,589 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
         ? Duration(milliseconds: (_scrubProgress! * durMs).round())
         : player.position;
 
+    final isArtworkMode = _stageMode == _StageMode.artwork;
+    final posterHeight = (media.size.height * 0.56).clamp(320.0, 520.0);
+
     return Scaffold(
-      body: AnimatedContainer(
-        duration: const Duration(milliseconds: 500),
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: [
-              palette.tonalHi,
-              palette.tonalMid,
-              palette.tonalLo,
-              VeluneColors.bgBase,
-            ],
-            stops: const [0.0, 0.34, 0.72, 1.0],
+      backgroundColor: VeluneColors.bgBase,
+      body: Stack(
+        fit: StackFit.expand,
+        children: [
+          // Ambient studio backdrop (used by Video & Lyrics, and softly behind Poster)
+          AnimatedContainer(
+            duration: const Duration(milliseconds: 550),
+            decoration: BoxDecoration(
+              gradient: RadialGradient(
+                center: const Alignment(0.1, -0.45),
+                radius: 1.3,
+                colors: [
+                  palette.tonalHi,
+                  palette.tonalMid,
+                  VeluneColors.bgBase,
+                ],
+                stops: const [0.0, 0.48, 1.0],
+              ),
+            ),
           ),
-        ),
-        child: SafeArea(
-          child: Column(
-            children: [
-              // Top bar + Song / MV / Lyrics segmented switcher
-              Padding(
-                padding: const EdgeInsets.fromLTRB(8, 6, 8, 6),
-                child: Row(
-                  children: [
-                    IconButton(
-                      icon: const Icon(
-                        Icons.keyboard_arrow_down_rounded,
-                        size: 30,
-                      ),
-                      onPressed: () => Navigator.of(context).pop(),
-                    ),
-                    Expanded(
-                      child: Center(
-                        child: Container(
-                          padding: const EdgeInsets.all(3),
-                          decoration: BoxDecoration(
-                            color: Colors.black.withValues(alpha: 0.28),
-                            borderRadius: BorderRadius.circular(999),
-                            border: Border.all(
-                              color: Colors.white.withValues(alpha: 0.09),
+
+          // Full-bleed edge-to-edge editorial poster artwork in Track mode
+          // Uses alpha ShaderMask so artwork dissolves seamlessly into the dynamic backdrop with zero seam
+          if (isArtworkMode)
+            Positioned(
+              top: 0,
+              left: 0,
+              right: 0,
+              height: posterHeight,
+              child: Hero(
+                tag: 'onda_now_playing_art',
+                child: ShaderMask(
+                  shaderCallback: (rect) => const LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    stops: [0.0, 0.38, 0.66, 0.88, 1.0],
+                    colors: [
+                      Colors.white,
+                      Colors.white,
+                      Color(0xAAFFFFFF),
+                      Color(0x22FFFFFF),
+                      Colors.transparent,
+                    ],
+                  ).createShader(rect),
+                  blendMode: BlendMode.dstIn,
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      if (track.thumbnail.isNotEmpty)
+                        ClipRect(
+                          child: Transform.scale(
+                            scale: 1.14,
+                            child: OndaHdArtwork(
+                              url: track.thumbnail,
+                              googleSize: 1200,
+                              cropLetterboxOnFallback: true,
+                              errorBuilder: (_) =>
+                                  Container(color: VeluneColors.bgElevated),
                             ),
                           ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              _ModeTab(
-                                label: 'Song',
-                                selected: _stageMode == _StageMode.artwork,
-                                accent: palette.accent,
-                                onTap: () => _setMode(_StageMode.artwork),
-                              ),
-                              _ModeTab(
-                                label: 'MV',
-                                selected: _stageMode == _StageMode.mv,
-                                accent: palette.accent,
-                                onTap: () => _setMode(_StageMode.mv),
-                              ),
-                              _ModeTab(
-                                label: 'Lyrics',
-                                selected: _stageMode == _StageMode.lyrics,
-                                accent: palette.accent,
-                                onTap: () => _setMode(_StageMode.lyrics),
-                              ),
+                        )
+                      else
+                        Container(color: VeluneColors.bgElevated),
+                      // Subtle top status-bar protection scrim for floating editorial tabs
+                      DecoratedBox(
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            stops: const [0.0, 0.28, 0.55],
+                            colors: [
+                              Colors.black.withValues(alpha: 0.62),
+                              Colors.black.withValues(alpha: 0.14),
+                              Colors.transparent,
                             ],
                           ),
                         ),
                       ),
-                    ),
-                    IconButton(
-                      icon: const Icon(Icons.more_horiz_rounded, size: 24),
-                      onPressed: () => showTrackActionsSheet(context, ref, track),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
+            ),
 
-              // Main dynamic stage
-              Expanded(
-                child: AnimatedSwitcher(
-                  duration: const Duration(milliseconds: 240),
-                  child: switch (_stageMode) {
-                    _StageMode.artwork => _ArtworkStage(
-                        key: const ValueKey('artwork'),
-                        track: track,
-                        activeLine: activeLine,
-                        showRomanized: settings.showRomanizedLyrics,
-                        palette: palette,
-                        onTapLyrics: () => _setMode(_StageMode.lyrics),
+          // Main foreground layout
+          SafeArea(
+            child: Column(
+              children: [
+                // Minimal floating editorial top bar
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 6, 14, 6),
+                  child: Row(
+                    children: [
+                      _FrostedCircleIcon(
+                        icon: Icons.keyboard_arrow_down_rounded,
+                        size: 26,
+                        onTap: () => Navigator.of(context).pop(),
                       ),
-                    _StageMode.mv => _MvStage(
-                        key: const ValueKey('mv'),
-                        track: track,
-                        player: player,
-                        quality: settings.videoQuality,
-                        activeLine: activeLine,
-                        showRomanized: settings.showRomanizedLyrics,
-                        palette: palette,
-                        pipSupported: _pipSupported,
-                        onCycleQuality: () {
-                          final nextQ = switch (settings.videoQuality) {
-                            480 => 720,
-                            720 => 1080,
-                            _ => 480,
-                          };
-                          ref
-                              .read(playerProvider.notifier)
-                              .setVideoQuality(nextQ);
-                        },
-                        onEnterPip: () => PipBridge.enterPip(),
+                      Expanded(
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            _EditorialModeTab(
+                              label: 'Track',
+                              selected: _stageMode == _StageMode.artwork,
+                              accent: palette.accent,
+                              onTap: () => _setMode(_StageMode.artwork),
+                            ),
+                            const SizedBox(width: 22),
+                            _EditorialModeTab(
+                              label: 'Video',
+                              selected: _stageMode == _StageMode.mv,
+                              accent: palette.accent,
+                              onTap: () => _setMode(_StageMode.mv),
+                            ),
+                            const SizedBox(width: 22),
+                            _EditorialModeTab(
+                              label: 'Lyrics',
+                              selected: _stageMode == _StageMode.lyrics,
+                              accent: palette.accent,
+                              onTap: () => _setMode(_StageMode.lyrics),
+                            ),
+                          ],
+                        ),
                       ),
-                    _StageMode.lyrics => _LyricsStage(
-                        key: const ValueKey('lyrics'),
-                        track: track,
-                        lyrics: player.lyrics,
-                        loading: player.lyricsLoading,
-                        posMs: adjustedMs,
-                        activeIndex: activeIdx,
-                        settings: settings,
-                        palette: palette,
+                      _FrostedCircleIcon(
+                        icon: Icons.more_horiz_rounded,
+                        size: 22,
+                        onTap: () => showTrackActionsSheet(context, ref, track),
                       ),
-                  },
+                    ],
+                  ),
                 ),
-              ),
 
-              // Bottom transport & metadata deck
-              Padding(
-                padding: const EdgeInsets.fromLTRB(22, 6, 22, 14),
-                child: Column(
-                  children: [
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                track.title,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  color: VeluneColors.ink1,
-                                  fontSize: 20,
-                                  fontWeight: FontWeight.w700,
-                                  letterSpacing: -0.2,
-                                ),
-                              ),
-                              const SizedBox(height: 2),
-                              GestureDetector(
-                                onTap: () {
-                                  final bid = track.artists
-                                      .where((a) => a.browseId != null)
-                                      .firstOrNull
-                                      ?.browseId;
-                                  if (bid != null) {
-                                    Navigator.of(context).push(
-                                      MaterialPageRoute(
-                                        builder: (_) =>
-                                            ArtistDetailScreen(browseId: bid),
-                                      ),
-                                    );
-                                  }
-                                },
-                                child: Text(
-                                  track.artistDisplay,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                    color: VeluneColors.ink2,
-                                    fontSize: 14,
-                                    fontWeight: FontWeight.w500,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
+                if (player.error != null && player.error!.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(18, 4, 18, 6),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 8,
+                      ),
+                      decoration: BoxDecoration(
+                        color: VeluneColors.danger.withValues(alpha: 0.16),
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(
+                          color: VeluneColors.danger.withValues(alpha: 0.35),
                         ),
-                        if (dlProg != null)
-                          Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 10),
-                            child: SizedBox(
-                              width: 18,
-                              height: 18,
-                              child: CircularProgressIndicator(
-                                value: dlProg > 0.03 ? dlProg : null,
-                                strokeWidth: 2,
-                                color: palette.accent,
+                      ),
+                      child: Row(
+                        children: [
+                          const Icon(
+                            Icons.error_outline_rounded,
+                            size: 16,
+                            color: VeluneColors.danger,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              player.error!,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: VeluneColors.ink1,
+                                fontSize: 12,
                               ),
                             ),
-                          )
-                        else
-                          IconButton(
-                            tooltip: isPinned
-                                ? 'Downloaded offline'
-                                : 'Download offline',
-                            icon: Icon(
-                              isPinned
-                                  ? Icons.offline_pin_rounded
-                                  : Icons.download_outlined,
-                              color: isPinned ? palette.accent : VeluneColors.ink2,
-                              size: 22,
-                            ),
-                            onPressed: () {
-                              if (isPinned) {
-                                ref
-                                    .read(libraryProvider.notifier)
-                                    .deleteCachedTrack(track.videoId);
-                              } else {
-                                ref
-                                    .read(libraryProvider.notifier)
-                                    .downloadTrack(track);
-                              }
-                            },
                           ),
-                        IconButton(
-                          tooltip: isLiked ? 'Unlike' : 'Like',
-                          icon: Icon(
-                            isLiked
-                                ? Icons.favorite_rounded
-                                : Icons.favorite_border_rounded,
-                            color: isLiked
-                                ? VeluneColors.likePink
-                                : VeluneColors.ink2,
-                            size: 24,
-                          ),
-                          onPressed: () => ref
-                              .read(libraryProvider.notifier)
-                              .toggleLike(track),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 10),
-
-                    // Squiggly waveform seekbar
-                    SquigglySlider(
-                      value: _scrubProgress ?? posFrac,
-                      buffered: bufFrac,
-                      isPlaying: player.isPlaying,
-                      activeColor: palette.accent,
-                      inactiveColor: Colors.white.withValues(alpha: 0.14),
-                      bufferedColor: Colors.white.withValues(alpha: 0.28),
-                      onChanged: (v) => setState(() => _scrubProgress = v),
-                      onChangeEnd: (v) {
-                        setState(() => _scrubProgress = null);
-                        if (durMs > 0) {
-                          ref.read(playerProvider.notifier).seek(
-                                Duration(milliseconds: (v * durMs).round()),
-                              );
-                        }
-                      },
-                    ),
-
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Text(
-                          formatDuration(displayPos),
-                          style: veluneMonoStyle(fontSize: 11.5),
-                        ),
-                        if (player.currentStream != null)
-                          Text(
-                            _streamBadge(player.currentStream!),
-                            style: veluneMonoStyle(
-                              fontSize: 10,
-                              color: VeluneColors.ink3,
+                          TextButton(
+                            onPressed: () => ref
+                                .read(playerProvider.notifier)
+                                .togglePlayPause(),
+                            child: const Text(
+                              'Retry',
+                              style: TextStyle(fontSize: 12),
                             ),
                           ),
-                        Text(
-                          formatDuration(player.duration),
-                          style: veluneMonoStyle(fontSize: 11.5),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
-                    const SizedBox(height: 10),
+                  ),
 
-                    // Primary transport controls
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        IconButton(
-                          icon: Icon(
-                            Icons.shuffle_rounded,
-                            size: 22,
-                            color: player.shuffle
-                                ? palette.accent
-                                : VeluneColors.ink2,
-                          ),
-                          onPressed: () =>
-                              ref.read(playerProvider.notifier).toggleShuffle(),
+                // Dynamic upper stage
+                Expanded(
+                  child: AnimatedSwitcher(
+                    duration: const Duration(milliseconds: 240),
+                    child: switch (_stageMode) {
+                      _StageMode.artwork => _PosterOverlayStage(
+                          key: const ValueKey('poster'),
+                          activeLine: activeLine,
+                          showRomanized: settings.showRomanizedLyrics,
+                          palette: palette,
+                          onTapLyrics: () => _setMode(_StageMode.lyrics),
                         ),
-                        IconButton(
-                          icon: const Icon(
-                            Icons.skip_previous_rounded,
-                            size: 34,
-                            color: VeluneColors.ink1,
-                          ),
-                          onPressed: () => ref
-                              .read(playerProvider.notifier)
-                              .skipToPrevious(),
-                        ),
-                        GestureDetector(
-                          onTap: () => ref
+                      _StageMode.mv => _MvStage(
+                          key: const ValueKey('mv'),
+                          track: track,
+                          player: player,
+                          quality: settings.videoQuality,
+                          activeLine: activeLine,
+                          showRomanized: settings.showRomanizedLyrics,
+                          palette: palette,
+                          pipSupported: _pipSupported,
+                          onCycleQuality: () {
+                            final nextQ = switch (settings.videoQuality) {
+                              480 => 720,
+                              720 => 1080,
+                              _ => 480,
+                            };
+                            ref
+                                .read(playerProvider.notifier)
+                                .setVideoQuality(nextQ);
+                          },
+                          onEnterPip: () => PipBridge.enterPip(),
+                          onEnterFullscreen: () =>
+                              openFullscreenMvScreen(context),
+                          onTogglePlay: () => ref
                               .read(playerProvider.notifier)
                               .togglePlayPause(),
-                          child: Container(
-                            width: 66,
-                            height: 66,
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              color: VeluneColors.ink1,
-                              boxShadow: [
-                                BoxShadow(
-                                  color: Colors.black.withValues(alpha: 0.35),
-                                  blurRadius: 16,
-                                  offset: const Offset(0, 6),
+                        ),
+                      _StageMode.lyrics => _LyricsStage(
+                          key: const ValueKey('lyrics'),
+                          track: track,
+                          lyrics: player.lyrics,
+                          loading: player.lyricsLoading,
+                          posMs: adjustedMs,
+                          activeIndex: activeIdx,
+                          settings: settings,
+                          palette: palette,
+                        ),
+                    },
+                  ),
+                ),
+
+                // Asymmetric Editorial Lower Deck
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(22, 4, 22, 12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      // Row 1: Editorial left-aligned title block + subtle right utility icons
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                if (player.currentStream != null)
+                                  Padding(
+                                    padding: const EdgeInsets.only(bottom: 4),
+                                    child: Text(
+                                      _streamBadge(player.currentStream!),
+                                      style: veluneMonoStyle(
+                                        fontSize: 10,
+                                        color: palette.accent,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ),
+                                Text(
+                                  track.title,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: ondaEditorialStyle(
+                                    fontSize: 26,
+                                    fontWeight: FontWeight.w600,
+                                    letterSpacing: -0.7,
+                                    height: 1.1,
+                                  ),
+                                ),
+                                const SizedBox(height: 3),
+                                GestureDetector(
+                                  onTap: () {
+                                    final bid = track.artists
+                                        .where((a) => a.browseId != null)
+                                        .firstOrNull
+                                        ?.browseId;
+                                    if (bid != null) {
+                                      Navigator.of(context).push(
+                                        MaterialPageRoute(
+                                          builder: (_) => ArtistDetailScreen(
+                                              browseId: bid),
+                                        ),
+                                      );
+                                    }
+                                  },
+                                  child: Text(
+                                    track.artistDisplay,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      color: VeluneColors.ink2,
+                                      fontSize: 14.5,
+                                      fontWeight: FontWeight.w500,
+                                    ),
+                                  ),
                                 ),
                               ],
                             ),
-                            alignment: Alignment.center,
-                            child: (player.isLoadingTrack || player.isBuffering)
-                                ? const SizedBox(
-                                    width: 24,
-                                    height: 24,
-                                    child: CircularProgressIndicator(
-                                      strokeWidth: 2.5,
-                                      color: VeluneColors.bgBase,
-                                    ),
-                                  )
-                                : Icon(
-                                    player.isPlaying
-                                        ? Icons.pause_rounded
-                                        : Icons.play_arrow_rounded,
-                                    size: 36,
-                                    color: VeluneColors.bgBase,
-                                  ),
                           ),
-                        ),
-                        IconButton(
-                          icon: const Icon(
-                            Icons.skip_next_rounded,
-                            size: 34,
-                            color: VeluneColors.ink1,
+                          const SizedBox(width: 8),
+                          if (dlProg != null)
+                            Padding(
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 10),
+                              child: SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(
+                                  value: dlProg > 0.03 ? dlProg : null,
+                                  strokeWidth: 2,
+                                  color: palette.accent,
+                                ),
+                              ),
+                            )
+                          else
+                            IconButton(
+                              tooltip: isPinned
+                                  ? 'Downloaded offline'
+                                  : 'Download offline',
+                              icon: OndaIcon(
+                                isPinned
+                                    ? OndaGlyph.offlineDone
+                                    : OndaGlyph.download,
+                                color: isPinned
+                                    ? palette.accent
+                                    : VeluneColors.ink2,
+                                size: 20,
+                              ),
+                              onPressed: () {
+                                if (isPinned) {
+                                  ref
+                                      .read(libraryProvider.notifier)
+                                      .deleteCachedTrack(track.videoId);
+                                } else {
+                                  ref
+                                      .read(libraryProvider.notifier)
+                                      .downloadTrack(track);
+                                }
+                              },
+                            ),
+                          IconButton(
+                            tooltip: isLiked ? 'Unlike' : 'Like',
+                            icon: OndaIcon(
+                              isLiked
+                                  ? OndaGlyph.heartFilled
+                                  : OndaGlyph.heart,
+                              color: isLiked
+                                  ? VeluneColors.likePink
+                                  : VeluneColors.ink2,
+                              size: 21,
+                            ),
+                            onPressed: () => ref
+                                .read(libraryProvider.notifier)
+                                .toggleLike(track),
                           ),
-                          onPressed: () =>
-                              ref.read(playerProvider.notifier).skipToNext(),
-                        ),
-                        IconButton(
-                          icon: Icon(
-                            player.repeat == RepeatMode.one
-                                ? Icons.repeat_one_rounded
-                                : Icons.repeat_rounded,
-                            size: 22,
-                            color: player.repeat != RepeatMode.off
-                                ? palette.accent
-                                : VeluneColors.ink2,
-                          ),
-                          onPressed: () => ref
-                              .read(playerProvider.notifier)
-                              .cycleRepeatMode(),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 12),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
 
-                    // Utility row: EQ/Sleep, Share Card, Radio, Queue
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceAround,
-                      children: [
-                        _UtilityButton(
-                          icon: Icons.equalizer_rounded,
-                          label: settings.eqEnabled ? 'EQ On' : 'Audio',
-                          active: settings.eqEnabled ||
-                              player.sleepTimer is! SleepTimerOff,
-                          accent: palette.accent,
-                          onTap: () => showAudioStudioSheet(context),
-                        ),
-                        _UtilityButton(
-                          icon: Icons.radio_rounded,
-                          label: 'Radio',
-                          active: false,
-                          accent: palette.accent,
-                          onTap: () => ref
-                              .read(playerProvider.notifier)
-                              .startRadioFromTrack(track),
-                        ),
-                        _UtilityButton(
-                          icon: Icons.ios_share_rounded,
-                          label: 'Share',
-                          active: false,
-                          accent: palette.accent,
-                          onTap: () => showShareCardSheet(
-                            context,
-                            track: track,
-                            lyricQuote: activeLine?.text,
-                            romanizedQuote: settings.showRomanizedLyrics
-                                ? activeLine?.romanized
-                                : null,
+                      // Row 2: Waveform scrubber + tabular timestamps
+                      SquigglySlider(
+                        value: _scrubProgress ?? posFrac,
+                        buffered: bufFrac,
+                        isPlaying: player.isPlaying,
+                        activeColor: palette.accent,
+                        inactiveColor: Colors.white.withValues(alpha: 0.14),
+                        bufferedColor: Colors.white.withValues(alpha: 0.28),
+                        onChanged: (v) => setState(() => _scrubProgress = v),
+                        onChangeEnd: (v) {
+                          setState(() => _scrubProgress = null);
+                          if (durMs > 0) {
+                            ref.read(playerProvider.notifier).seek(
+                                  Duration(milliseconds: (v * durMs).round()),
+                                );
+                          }
+                        },
+                      ),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Text(
+                            formatDuration(displayPos),
+                            style: veluneMonoStyle(fontSize: 11),
                           ),
-                        ),
-                        _UtilityButton(
-                          icon: Icons.queue_music_rounded,
-                          label: 'Queue (${player.queue.length})',
-                          active: false,
-                          accent: palette.accent,
-                          onTap: () => showQueueSheet(context),
-                        ),
-                      ],
-                    ),
-                  ],
+                          Text(
+                            formatDuration(player.duration),
+                            style: veluneMonoStyle(fontSize: 11),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 14),
+
+                      // Row 3: Asymmetric Transport Architecture
+                      // Left: Compact mode pill (Shuffle + Repeat) | Right: Sculpted Stadium Play Capsule
+                      Row(
+                        children: [
+                          Container(
+                            height: 50,
+                            padding: const EdgeInsets.symmetric(horizontal: 6),
+                            decoration: BoxDecoration(
+                              color: VeluneColors.bgSurface,
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                IconButton(
+                                  icon: OndaIcon(
+                                    OndaGlyph.shuffle,
+                                    size: 18,
+                                    active: player.shuffle,
+                                    color: player.shuffle
+                                        ? palette.accent
+                                        : VeluneColors.ink3,
+                                  ),
+                                  visualDensity: VisualDensity.compact,
+                                  onPressed: () => ref
+                                      .read(playerProvider.notifier)
+                                      .toggleShuffle(),
+                                ),
+                                IconButton(
+                                  icon: OndaIcon(
+                                    player.repeat == RepeatMode.one
+                                        ? OndaGlyph.repeatOne
+                                        : OndaGlyph.repeat,
+                                    size: 18,
+                                    active: player.repeat != RepeatMode.off,
+                                    color: player.repeat != RepeatMode.off
+                                        ? palette.accent
+                                        : VeluneColors.ink3,
+                                  ),
+                                  visualDensity: VisualDensity.compact,
+                                  onPressed: () => ref
+                                      .read(playerProvider.notifier)
+                                      .cycleRepeatMode(),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const Spacer(),
+                          Container(
+                            height: 58,
+                            padding: const EdgeInsets.symmetric(horizontal: 6),
+                            decoration: BoxDecoration(
+                              color: VeluneColors.bgSurface,
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                IconButton(
+                                  icon: const OndaIcon(
+                                    OndaGlyph.prev,
+                                    size: 21,
+                                    color: VeluneColors.ink1,
+                                  ),
+                                  onPressed: () => ref
+                                      .read(playerProvider.notifier)
+                                      .skipToPrevious(),
+                                ),
+                                const SizedBox(width: 4),
+                                GestureDetector(
+                                  onTap: () => ref
+                                      .read(playerProvider.notifier)
+                                      .togglePlayPause(),
+                                  child: AnimatedContainer(
+                                    duration: const Duration(milliseconds: 220),
+                                    width: 78,
+                                    height: 46,
+                                    decoration: BoxDecoration(
+                                      color: palette.accent,
+                                      borderRadius: BorderRadius.circular(999),
+                                      boxShadow: [
+                                        BoxShadow(
+                                          color: palette.accent
+                                              .withValues(alpha: 0.32),
+                                          blurRadius: 18,
+                                          offset: const Offset(0, 4),
+                                        ),
+                                      ],
+                                    ),
+                                    alignment: Alignment.center,
+                                    child: (player.isLoadingTrack ||
+                                            player.isBuffering)
+                                        ? const SizedBox(
+                                            width: 22,
+                                            height: 22,
+                                            child: CircularProgressIndicator(
+                                              strokeWidth: 2.3,
+                                              color: VeluneColors.bgBase,
+                                            ),
+                                          )
+                                        : OndaIcon(
+                                            player.isPlaying
+                                                ? OndaGlyph.pause
+                                                : OndaGlyph.play,
+                                            size: 24,
+                                            color: VeluneColors.bgBase,
+                                          ),
+                                  ),
+                                ),
+                                const SizedBox(width: 4),
+                                IconButton(
+                                  icon: const OndaIcon(
+                                    OndaGlyph.next,
+                                    size: 21,
+                                    color: VeluneColors.ink1,
+                                  ),
+                                  onPressed: () => ref
+                                      .read(playerProvider.notifier)
+                                      .skipToNext(),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+
+                      const SizedBox(height: 16),
+                      const Divider(
+                        height: 1,
+                        thickness: 1,
+                        color: VeluneColors.hairline,
+                      ),
+                      const SizedBox(height: 10),
+
+                      // Row 4: Clean editorial studio utility strip
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          _EditorialUtilityItem(
+                            glyph: OndaGlyph.equalizer,
+                            label: settings.eqEnabled ? 'EQ On' : 'Audio',
+                            active: settings.eqEnabled ||
+                                player.sleepTimer is! SleepTimerOff,
+                            accent: palette.accent,
+                            onTap: () => showAudioStudioSheet(context),
+                          ),
+                          _EditorialUtilityItem(
+                            glyph: OndaGlyph.radio,
+                            label: 'Radio',
+                            active: false,
+                            accent: palette.accent,
+                            onTap: () => ref
+                                .read(playerProvider.notifier)
+                                .startRadioFromTrack(track),
+                          ),
+                          _EditorialUtilityItem(
+                            glyph: OndaGlyph.share,
+                            label: 'Share',
+                            active: false,
+                            accent: palette.accent,
+                            onTap: () => showShareCardSheet(
+                              context,
+                              track: track,
+                              lyricQuote: activeLine?.text,
+                              romanizedQuote: settings.showRomanizedLyrics
+                                  ? activeLine?.romanized
+                                  : null,
+                            ),
+                          ),
+                          _EditorialUtilityItem(
+                            glyph: OndaGlyph.queue,
+                            label: 'Queue (${player.queue.length})',
+                            active: false,
+                            accent: palette.accent,
+                            onTap: () => showQueueSheet(context),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
-        ),
+        ],
       ),
     );
   }
@@ -623,13 +799,42 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
   }
 }
 
-class _ModeTab extends StatelessWidget {
+class _FrostedCircleIcon extends StatelessWidget {
+  final IconData icon;
+  final double size;
+  final VoidCallback onTap;
+
+  const _FrostedCircleIcon({
+    required this.icon,
+    required this.size,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        width: 40,
+        height: 40,
+        decoration: BoxDecoration(
+          color: Colors.black.withValues(alpha: 0.36),
+          shape: BoxShape.circle,
+        ),
+        alignment: Alignment.center,
+        child: Icon(icon, size: size, color: VeluneColors.ink1),
+      ),
+    );
+  }
+}
+
+class _EditorialModeTab extends StatelessWidget {
   final String label;
   final bool selected;
   final Color accent;
   final VoidCallback onTap;
 
-  const _ModeTab({
+  const _EditorialModeTab({
     required this.label,
     required this.selected,
     required this.accent,
@@ -640,35 +845,51 @@ class _ModeTab extends StatelessWidget {
   Widget build(BuildContext context) {
     return GestureDetector(
       onTap: onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 180),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-        decoration: BoxDecoration(
-          color: selected ? accent.withValues(alpha: 0.2) : Colors.transparent,
-          borderRadius: BorderRadius.circular(999),
-        ),
-        child: Text(
-          label,
-          style: TextStyle(
-            color: selected ? accent : VeluneColors.ink2,
-            fontSize: 12.5,
-            fontWeight: FontWeight.w600,
+      behavior: HitTestBehavior.opaque,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            label,
+            style: selected
+                ? ondaEditorialStyle(
+                    fontSize: 16,
+                    color: VeluneColors.ink1,
+                    fontWeight: FontWeight.w600,
+                    fontStyle: FontStyle.italic,
+                    letterSpacing: -0.2,
+                  )
+                : TextStyle(
+                    color: VeluneColors.ink1.withValues(alpha: 0.62),
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w600,
+                  ),
           ),
-        ),
+          const SizedBox(height: 3),
+          AnimatedContainer(
+            duration: const Duration(milliseconds: 200),
+            width: selected ? 18 : 0,
+            height: 2,
+            decoration: BoxDecoration(
+              color: accent,
+              borderRadius: BorderRadius.circular(2),
+            ),
+          ),
+        ],
       ),
     );
   }
 }
 
-class _UtilityButton extends StatelessWidget {
-  final IconData icon;
+class _EditorialUtilityItem extends StatelessWidget {
+  final OndaGlyph glyph;
   final String label;
   final bool active;
   final Color accent;
   final VoidCallback onTap;
 
-  const _UtilityButton({
-    required this.icon,
+  const _EditorialUtilityItem({
+    required this.glyph,
     required this.label,
     required this.active,
     required this.accent,
@@ -680,20 +901,20 @@ class _UtilityButton extends StatelessWidget {
     final color = active ? accent : VeluneColors.ink2;
     return InkWell(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(10),
+      borderRadius: BorderRadius.circular(12),
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-        child: Column(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+        child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(icon, size: 20, color: color),
-            const SizedBox(height: 3),
+            OndaIcon(glyph, size: 17, active: active, color: color),
+            const SizedBox(width: 5),
             Text(
               label,
               style: TextStyle(
                 color: color,
-                fontSize: 11,
-                fontWeight: FontWeight.w500,
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
               ),
             ),
           ],
@@ -703,16 +924,15 @@ class _UtilityButton extends StatelessWidget {
   }
 }
 
-class _ArtworkStage extends StatelessWidget {
-  final Track track;
+/// Transparent poster showcase stage anchoring the pull-quote lyric cleanly above the lower deck.
+class _PosterOverlayStage extends StatelessWidget {
   final LyricLine? activeLine;
   final bool showRomanized;
   final TonalPalette palette;
   final VoidCallback onTapLyrics;
 
-  const _ArtworkStage({
+  const _PosterOverlayStage({
     super.key,
-    required this.track,
     required this.activeLine,
     required this.showRomanized,
     required this.palette,
@@ -721,80 +941,53 @@ class _ArtworkStage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final size = (MediaQuery.of(context).size.width - 68).clamp(210.0, 340.0);
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 24),
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Container(
-            padding: const EdgeInsets.all(6),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(24),
-              color: Colors.white.withValues(alpha: 0.05),
-              border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: 0.48),
-                  blurRadius: 36,
-                  offset: const Offset(0, 18),
-                ),
-              ],
-            ),
-            child: Hero(
-              tag: 'velune_now_playing_art',
-              child: VeluneArtwork(
-                url: track.thumbnail,
-                size: size,
-                radius: 19,
-              ),
-            ),
-          ),
-          if (activeLine != null) ...[
-            const SizedBox(height: 20),
-            GestureDetector(
-              onTap: onTapLyrics,
-              child: Container(
-                width: double.infinity,
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                decoration: BoxDecoration(
-                  color: Colors.black.withValues(alpha: 0.24),
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: Colors.white.withValues(alpha: 0.07)),
-                ),
-                child: Column(
-                  children: [
-                    Text(
-                      activeLine!.text,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(
-                        color: VeluneColors.ink1,
-                        fontSize: 14,
-                        fontWeight: FontWeight.w600,
-                      ),
+    return Align(
+      alignment: Alignment.bottomLeft,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(22, 0, 22, 16),
+        child: activeLine == null
+            ? const SizedBox.shrink()
+            : GestureDetector(
+                onTap: onTapLyrics,
+                child: Container(
+                  padding: const EdgeInsets.only(left: 12),
+                  decoration: BoxDecoration(
+                    border: Border(
+                      left: BorderSide(color: palette.accent, width: 2.2),
                     ),
-                    if (showRomanized && activeLine!.romanized != null) ...[
-                      const SizedBox(height: 3),
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
                       Text(
-                        activeLine!.romanized!,
-                        maxLines: 1,
+                        activeLine!.text,
+                        maxLines: 2,
                         overflow: TextOverflow.ellipsis,
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          color: palette.accent,
-                          fontSize: 12,
+                        style: const TextStyle(
+                          color: VeluneColors.ink1,
+                          fontSize: 15,
+                          fontWeight: FontWeight.w600,
+                          height: 1.25,
                         ),
                       ),
+                      if (showRomanized && activeLine!.romanized != null) ...[
+                        const SizedBox(height: 2),
+                        Text(
+                          activeLine!.romanized!,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: palette.accent,
+                            fontSize: 12.5,
+                            fontStyle: FontStyle.italic,
+                          ),
+                        ),
+                      ],
                     ],
-                  ],
+                  ),
                 ),
               ),
-            ),
-          ],
-        ],
       ),
     );
   }
@@ -810,6 +1003,8 @@ class _MvStage extends StatelessWidget {
   final bool pipSupported;
   final VoidCallback onCycleQuality;
   final VoidCallback onEnterPip;
+  final VoidCallback onEnterFullscreen;
+  final VoidCallback onTogglePlay;
 
   const _MvStage({
     super.key,
@@ -822,13 +1017,15 @@ class _MvStage extends StatelessWidget {
     required this.pipSupported,
     required this.onCycleQuality,
     required this.onEnterPip,
+    required this.onEnterFullscreen,
+    required this.onTogglePlay,
   });
 
   @override
   Widget build(BuildContext context) {
     final ctrl = player.mvController;
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 18),
+      padding: const EdgeInsets.symmetric(horizontal: 16),
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
@@ -837,21 +1034,87 @@ class _MvStage extends StatelessWidget {
             child: Container(
               decoration: BoxDecoration(
                 color: Colors.black,
-                borderRadius: BorderRadius.circular(18),
+                borderRadius: BorderRadius.circular(24),
                 border: Border.all(color: Colors.white.withValues(alpha: 0.1)),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.56),
+                    blurRadius: 30,
+                    offset: const Offset(0, 14),
+                  ),
+                ],
               ),
               clipBehavior: Clip.antiAlias,
               child: Stack(
                 fit: StackFit.expand,
                 children: [
-                  if (ctrl != null && ctrl.value.isInitialized)
-                    FittedBox(
-                      fit: BoxFit.cover,
-                      child: SizedBox(
-                        width: ctrl.value.size.width,
-                        height: ctrl.value.size.height,
-                        child: VideoPlayer(ctrl),
-                      ),
+                  if (ctrl != null)
+                    ValueListenableBuilder<VideoPlayerValue>(
+                      valueListenable: ctrl,
+                      builder: (_, val, __) {
+                        if (!val.isInitialized) {
+                          return Center(
+                            child: CircularProgressIndicator(
+                                color: palette.accent),
+                          );
+                        }
+                        final w = val.size.width > 0 ? val.size.width : 1280.0;
+                        final h = val.size.height > 0 ? val.size.height : 720.0;
+                        return GestureDetector(
+                          onTap: onTogglePlay,
+                          onDoubleTap: onEnterFullscreen,
+                          behavior: HitTestBehavior.opaque,
+                          child: Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              FittedBox(
+                                fit: BoxFit.cover,
+                                child: SizedBox(
+                                  width: w,
+                                  height: h,
+                                  child: VideoPlayer(ctrl),
+                                ),
+                              ),
+                              if (val.isBuffering)
+                                Center(
+                                  child: Container(
+                                    padding: const EdgeInsets.all(10),
+                                    decoration: BoxDecoration(
+                                      color:
+                                          Colors.black.withValues(alpha: 0.45),
+                                      shape: BoxShape.circle,
+                                    ),
+                                    child: SizedBox(
+                                      width: 22,
+                                      height: 22,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2.2,
+                                        color: palette.accent,
+                                      ),
+                                    ),
+                                  ),
+                                )
+                              else if (!player.isPlaying)
+                                Center(
+                                  child: Container(
+                                    width: 54,
+                                    height: 54,
+                                    decoration: BoxDecoration(
+                                      color:
+                                          Colors.black.withValues(alpha: 0.58),
+                                      shape: BoxShape.circle,
+                                    ),
+                                    child: const Icon(
+                                      Icons.play_arrow_rounded,
+                                      color: Colors.white,
+                                      size: 32,
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        );
+                      },
                     )
                   else if (player.mvLoading)
                     Center(
@@ -884,7 +1147,7 @@ class _MvStage extends StatelessWidget {
                         ),
                       ),
                     ),
-                  // Top-right MV toolbar (quality + Android PiP)
+                  // Top-right MV toolbar (quality + Android PiP + Fullscreen)
                   Positioned(
                     top: 10,
                     right: 10,
@@ -894,15 +1157,12 @@ class _MvStage extends StatelessWidget {
                           onTap: onCycleQuality,
                           child: Container(
                             padding: const EdgeInsets.symmetric(
-                              horizontal: 9,
-                              vertical: 4,
+                              horizontal: 10,
+                              vertical: 5,
                             ),
                             decoration: BoxDecoration(
                               color: Colors.black.withValues(alpha: 0.65),
                               borderRadius: BorderRadius.circular(999),
-                              border: Border.all(
-                                color: Colors.white.withValues(alpha: 0.15),
-                              ),
                             ),
                             child: Text(
                               '${player.mvInfo?.height ?? quality}p',
@@ -918,13 +1178,10 @@ class _MvStage extends StatelessWidget {
                           GestureDetector(
                             onTap: onEnterPip,
                             child: Container(
-                              padding: const EdgeInsets.all(5),
+                              padding: const EdgeInsets.all(6),
                               decoration: BoxDecoration(
                                 color: Colors.black.withValues(alpha: 0.65),
                                 shape: BoxShape.circle,
-                                border: Border.all(
-                                  color: Colors.white.withValues(alpha: 0.15),
-                                ),
                               ),
                               child: const Icon(
                                 Icons.picture_in_picture_alt_rounded,
@@ -934,6 +1191,22 @@ class _MvStage extends StatelessWidget {
                             ),
                           ),
                         ],
+                        const SizedBox(width: 6),
+                        GestureDetector(
+                          onTap: onEnterFullscreen,
+                          child: Container(
+                            padding: const EdgeInsets.all(6),
+                            decoration: BoxDecoration(
+                              color: Colors.black.withValues(alpha: 0.65),
+                              shape: BoxShape.circle,
+                            ),
+                            child: const OndaIcon(
+                              OndaGlyph.fullscreen,
+                              size: 16,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ),
                       ],
                     ),
                   ),
@@ -943,7 +1216,7 @@ class _MvStage extends StatelessWidget {
                       left: 10,
                       child: Container(
                         padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
+                          horizontal: 9,
                           vertical: 4,
                         ),
                         decoration: BoxDecoration(
@@ -1025,23 +1298,58 @@ class _LyricsStage extends ConsumerStatefulWidget {
 
 class _LyricsStageState extends ConsumerState<_LyricsStage> {
   final ScrollController _scrollCtrl = ScrollController();
+  final Map<int, GlobalKey> _lineKeys = {};
   int _lastScrolledIdx = -1;
+  bool _userDragging = false;
+  DateTime _lastUserScrollAt = DateTime.fromMillisecondsSinceEpoch(0);
+
+  GlobalKey _keyForLine(int index) =>
+      _lineKeys.putIfAbsent(index, () => GlobalKey());
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && widget.activeIndex >= 0) {
+        _scrollToActive(widget.activeIndex, animate: false);
+      }
+    });
+  }
 
   @override
   void didUpdateWidget(covariant _LyricsStage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.activeIndex != _lastScrolledIdx &&
-        widget.activeIndex >= 0 &&
-        _scrollCtrl.hasClients) {
-      _lastScrolledIdx = widget.activeIndex;
-      final target = (widget.activeIndex * 68.0 - 110.0)
-          .clamp(0.0, _scrollCtrl.position.maxScrollExtent);
-      _scrollCtrl.animateTo(
-        target,
-        duration: const Duration(milliseconds: 340),
-        curve: Curves.easeOutCubic,
-      );
+    final lyricsChanged =
+        oldWidget.lyrics.lines.length != widget.lyrics.lines.length ||
+            oldWidget.track.videoId != widget.track.videoId;
+    if (lyricsChanged) {
+      _lineKeys.clear();
+      _lastScrolledIdx = -1;
     }
+    if (widget.activeIndex != _lastScrolledIdx && widget.activeIndex >= 0) {
+      final recentlyScrolledByUser = _userDragging ||
+          DateTime.now().difference(_lastUserScrollAt) <
+              const Duration(seconds: 3);
+      if (!recentlyScrolledByUser || lyricsChanged) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) {
+            _scrollToActive(widget.activeIndex, animate: !lyricsChanged);
+          }
+        });
+      }
+    }
+  }
+
+  void _scrollToActive(int index, {required bool animate}) {
+    final ctx = _lineKeys[index]?.currentContext;
+    if (ctx == null) return;
+    _lastScrolledIdx = index;
+    Scrollable.ensureVisible(
+      ctx,
+      alignment: 0.32,
+      duration: animate ? const Duration(milliseconds: 280) : Duration.zero,
+      curve: Curves.easeOutCubic,
+    );
   }
 
   @override
@@ -1052,7 +1360,7 @@ class _LyricsStageState extends ConsumerState<_LyricsStage> {
 
   @override
   Widget build(BuildContext context) {
-    final providers = const [
+    const providers = [
       ('auto', 'Auto'),
       ('betterlyrics', 'BetterLyrics'),
       ('lrclib', 'LRCLIB'),
@@ -1061,68 +1369,52 @@ class _LyricsStageState extends ConsumerState<_LyricsStage> {
 
     return Column(
       children: [
-        // Lyrics controls strip
         SingleChildScrollView(
           scrollDirection: Axis.horizontal,
-          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 4),
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 6),
           child: Row(
             children: [
               for (final (key, label) in providers)
                 Padding(
                   padding: const EdgeInsets.only(right: 6),
-                  child: ChoiceChip(
-                    label: Text(label),
+                  child: VelunePillChip(
+                    label: label,
                     selected: widget.settings.preferredLyricsProvider == key,
-                    showCheckmark: false,
-                    visualDensity: VisualDensity.compact,
-                    backgroundColor: Colors.black.withValues(alpha: 0.25),
-                    selectedColor: widget.palette.pillBg,
-                    side: BorderSide(
-                      color: widget.settings.preferredLyricsProvider == key
-                          ? widget.palette.pillBorder
-                          : Colors.white.withValues(alpha: 0.08),
-                    ),
-                    labelStyle: TextStyle(
-                      color: widget.settings.preferredLyricsProvider == key
-                          ? widget.palette.accent
-                          : VeluneColors.ink2,
-                      fontSize: 11.5,
-                    ),
-                    onSelected: (_) => ref
+                    palette: widget.palette,
+                    compact: true,
+                    unselectedBackground: Colors.black.withValues(alpha: 0.25),
+                    onTap: () => ref
                         .read(playerProvider.notifier)
                         .reloadLyrics(provider: key, forceRefresh: true),
                   ),
                 ),
               const SizedBox(width: 4),
-              FilterChip(
-                label: const Text('Romaji'),
+              VelunePillChip(
+                label: 'Romaji',
                 selected: widget.settings.showRomanizedLyrics,
-                showCheckmark: false,
-                visualDensity: VisualDensity.compact,
-                selectedColor: widget.palette.pillBg,
-                labelStyle: TextStyle(
-                  color: widget.settings.showRomanizedLyrics
-                      ? widget.palette.accent
-                      : VeluneColors.ink2,
-                  fontSize: 11.5,
-                ),
-                onSelected: (v) => ref
-                    .read(settingsProvider.notifier)
-                    .update((s) => s.copyWith(showRomanizedLyrics: v)),
+                palette: widget.palette,
+                compact: true,
+                unselectedBackground: Colors.black.withValues(alpha: 0.25),
+                onTap: () => ref.read(settingsProvider.notifier).update(
+                      (s) => s.copyWith(
+                        showRomanizedLyrics: !s.showRomanizedLyrics,
+                      ),
+                    ),
               ),
               const SizedBox(width: 6),
               _offsetChip(ref, -100, '-0.1s'),
               const SizedBox(width: 4),
               Text(
                 '${widget.settings.lyricsOffsetMs}ms',
-                style: veluneMonoStyle(fontSize: 10.5, color: VeluneColors.ink2),
+                style:
+                    veluneMonoStyle(fontSize: 10.5, color: VeluneColors.ink2),
               ),
               const SizedBox(width: 4),
               _offsetChip(ref, 100, '+0.1s'),
             ],
           ),
         ),
-        const SizedBox(height: 6),
+        const SizedBox(height: 4),
         Expanded(child: _buildLyricsBody()),
       ],
     );
@@ -1143,7 +1435,6 @@ class _LyricsStageState extends ConsumerState<_LyricsStage> {
         decoration: BoxDecoration(
           color: Colors.black.withValues(alpha: 0.25),
           borderRadius: BorderRadius.circular(8),
-          border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
         ),
         child: Text(
           label,
@@ -1168,93 +1459,127 @@ class _LyricsStageState extends ConsumerState<_LyricsStage> {
       );
     }
     if (widget.lyrics.synced && widget.lyrics.lines.isNotEmpty) {
-      return ListView.builder(
-        controller: _scrollCtrl,
-        padding: const EdgeInsets.fromLTRB(24, 18, 24, 90),
-        itemCount: widget.lyrics.lines.length + 1,
-        itemBuilder: (_, i) {
-          if (i == widget.lyrics.lines.length) {
-            return Padding(
-              padding: const EdgeInsets.only(top: 20),
-              child: Text(
-                'Source: ${widget.lyrics.provider} · Tap line to seek · Long press to share',
-                style: const TextStyle(color: VeluneColors.ink3, fontSize: 11.5),
-              ),
-            );
+      return NotificationListener<ScrollNotification>(
+        onNotification: (n) {
+          if (n is ScrollStartNotification && n.dragDetails != null) {
+            _userDragging = true;
+            _lastUserScrollAt = DateTime.now();
+          } else if (n is ScrollEndNotification) {
+            _userDragging = false;
           }
-          final line = widget.lyrics.lines[i];
-          final isActive = i == widget.activeIndex;
-          final isPast = widget.activeIndex >= 0 && i < widget.activeIndex;
-
-          return InkWell(
-            onTap: () => ref
-                .read(playerProvider.notifier)
-                .seek(Duration(milliseconds: line.startMs)),
-            onLongPress: () => showShareCardSheet(
-              context,
-              track: widget.track,
-              lyricQuote: line.text,
-              romanizedQuote:
-                  widget.settings.showRomanizedLyrics ? line.romanized : null,
-            ),
-            borderRadius: BorderRadius.circular(12),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 6),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  if (isActive && line.words.isNotEmpty)
-                    Wrap(
-                      children: line.words.map((w) {
-                        final lit = widget.posMs >= w.startMs;
-                        return Text(
-                          w.text,
-                          style: TextStyle(
-                            color: lit
-                                ? VeluneColors.ink1
-                                : VeluneColors.ink1.withValues(alpha: 0.36),
-                            fontSize: 22,
-                            fontWeight: FontWeight.w700,
-                            height: 1.3,
-                          ),
-                        );
-                      }).toList(),
-                    )
-                  else
-                    AnimatedDefaultTextStyle(
-                      duration: const Duration(milliseconds: 180),
-                      style: TextStyle(
-                        color: isActive
-                            ? VeluneColors.ink1
-                            : (isPast
-                                ? VeluneColors.ink1.withValues(alpha: 0.42)
-                                : VeluneColors.ink1.withValues(alpha: 0.56)),
-                        fontSize: isActive ? 22 : 18.5,
-                        fontWeight:
-                            isActive ? FontWeight.w700 : FontWeight.w600,
-                        height: 1.3,
-                      ),
-                      child: Text(line.text),
-                    ),
-                  if (widget.settings.showRomanizedLyrics &&
-                      line.romanized != null) ...[
-                    const SizedBox(height: 3),
-                    Text(
-                      line.romanized!,
-                      style: TextStyle(
-                        color: isActive
-                            ? widget.palette.accent
-                            : VeluneColors.ink2.withValues(alpha: 0.65),
-                        fontSize: isActive ? 13.5 : 12,
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-          );
+          return false;
         },
+        child: SingleChildScrollView(
+          controller: _scrollCtrl,
+          padding: const EdgeInsets.fromLTRB(24, 24, 24, 120),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              for (var i = 0; i < widget.lyrics.lines.length; i++)
+                Builder(
+                  key: _keyForLine(i),
+                  builder: (_) {
+                    final line = widget.lyrics.lines[i];
+                    final isActive = i == widget.activeIndex;
+                    final isPast =
+                        widget.activeIndex >= 0 && i < widget.activeIndex;
+                    return InkWell(
+                      onTap: () {
+                        _lastUserScrollAt =
+                            DateTime.fromMillisecondsSinceEpoch(0);
+                        ref
+                            .read(playerProvider.notifier)
+                            .seek(Duration(milliseconds: line.startMs));
+                      },
+                      onLongPress: () => showShareCardSheet(
+                        context,
+                        track: widget.track,
+                        lyricQuote: line.text,
+                        romanizedQuote: widget.settings.showRomanizedLyrics
+                            ? line.romanized
+                            : null,
+                      ),
+                      borderRadius: BorderRadius.circular(12),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          vertical: 11,
+                          horizontal: 6,
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            if (isActive && line.words.isNotEmpty)
+                              Wrap(
+                                children: line.words.map((w) {
+                                  final lit = widget.posMs >= w.startMs;
+                                  return Text(
+                                    w.text,
+                                    style: TextStyle(
+                                      color: lit
+                                          ? VeluneColors.ink1
+                                          : VeluneColors.ink1
+                                              .withValues(alpha: 0.34),
+                                      fontSize: 23,
+                                      fontWeight: FontWeight.w700,
+                                      height: 1.28,
+                                    ),
+                                  );
+                                }).toList(),
+                              )
+                            else
+                              AnimatedDefaultTextStyle(
+                                duration: const Duration(milliseconds: 160),
+                                style: TextStyle(
+                                  color: isActive
+                                      ? VeluneColors.ink1
+                                      : (isPast
+                                          ? VeluneColors.ink1
+                                              .withValues(alpha: 0.38)
+                                          : VeluneColors.ink1
+                                              .withValues(alpha: 0.56)),
+                                  fontSize: isActive ? 23 : 18.5,
+                                  fontWeight: isActive
+                                      ? FontWeight.w700
+                                      : FontWeight.w600,
+                                  height: 1.3,
+                                ),
+                                child: Text(line.text),
+                              ),
+                            if (widget.settings.showRomanizedLyrics &&
+                                line.romanized != null) ...[
+                              const SizedBox(height: 4),
+                              Text(
+                                line.romanized!,
+                                style: TextStyle(
+                                  color: isActive
+                                      ? widget.palette.accent
+                                      : VeluneColors.ink2
+                                          .withValues(alpha: 0.65),
+                                  fontSize: isActive ? 13.5 : 12,
+                                  fontStyle: FontStyle.italic,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              Padding(
+                padding: const EdgeInsets.only(top: 20),
+                child: Text(
+                  'Source: ${widget.lyrics.provider} · Tap line to seek · Long press to share',
+                  style: const TextStyle(
+                    color: VeluneColors.ink3,
+                    fontSize: 11.5,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
       );
     }
 

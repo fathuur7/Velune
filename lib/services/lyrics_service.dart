@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:math' as math;
 import 'package:dio/dio.dart';
 import 'package:xml/xml.dart';
@@ -133,11 +134,12 @@ class LyricsService {
     int? durationSeconds,
   }) async {
     final cleanTitle = cleanSongTitle(title);
+    final strippedTitle = _stripAllParentheticals(cleanTitle);
     final cleanArtist = artist.trim();
     if (cleanTitle.isEmpty || cleanArtist.isEmpty) return null;
 
-    // First try with album + duration; if empty/404, retry without duration/album
-    // (fixes MV vs Art Track duration mismatch causing BetterLyrics 404).
+    // Try with album + duration first (matches cached BetterLyrics entries without API key),
+    // then without duration/album, and finally with parentheticals stripped (e.g. "(LIZ Solo)").
     final attempts = <Map<String, String>>[
       {
         's': cleanTitle,
@@ -146,6 +148,14 @@ class LyricsService {
         if (durationSeconds != null && durationSeconds > 0)
           'd': durationSeconds.toString(),
       },
+      if (strippedTitle.isNotEmpty && strippedTitle != cleanTitle)
+        {
+          's': strippedTitle,
+          'a': cleanArtist,
+          if (album != null && album.trim().isNotEmpty) 'al': album.trim(),
+          if (durationSeconds != null && durationSeconds > 0)
+            'd': durationSeconds.toString(),
+        },
       if ((durationSeconds != null && durationSeconds > 0) ||
           (album != null && album.trim().isNotEmpty))
         {
@@ -156,20 +166,24 @@ class LyricsService {
 
     for (final params in attempts) {
       try {
-        final resp = await _dio.get<Map<String, dynamic>>(
+        final resp = await _dio.get<String>(
           _betterLyricsUrl,
           queryParameters: params,
           options: Options(
+            responseType: ResponseType.plain,
             receiveTimeout: const Duration(seconds: 8),
             validateStatus: (s) => s != null && s < 500,
           ),
         );
         if ((resp.statusCode ?? 0) < 200 ||
             (resp.statusCode ?? 0) >= 300 ||
-            resp.data == null) {
+            resp.data == null ||
+            resp.data!.trim().isEmpty) {
           continue;
         }
-        final ttml = (resp.data!['ttml'] as String?) ?? '';
+        final decoded = jsonDecode(resp.data!);
+        if (decoded is! Map<String, dynamic>) continue;
+        final ttml = (decoded['ttml'] as String?) ?? '';
         if (ttml.trim().isEmpty) continue;
         final lines = parseTtml(ttml);
         if (lines.isEmpty) continue;
@@ -195,26 +209,31 @@ class LyricsService {
     int? durationSeconds,
   }) async {
     final cleanTitle = cleanSongTitle(title);
+    final strippedTitle = _stripAllParentheticals(cleanTitle);
     final cleanArtist = artist.trim();
     if (cleanTitle.isEmpty) return null;
 
     Future<List<_LrcLibCandidate>> queryLrcLib(Map<String, String> params) async {
       try {
-        final resp = await _dio.get<List<dynamic>>(
+        final resp = await _dio.get<String>(
           _lrclibSearchUrl,
           queryParameters: params,
           options: Options(
-            headers: const {'User-Agent': 'VeluneMobile/0.1.0'},
+            responseType: ResponseType.plain,
+            headers: const {'User-Agent': 'OndaMobile/0.1.0'},
             receiveTimeout: const Duration(seconds: 8),
             validateStatus: (s) => s != null && s < 500,
           ),
         );
         if ((resp.statusCode ?? 0) < 200 ||
             (resp.statusCode ?? 0) >= 300 ||
-            resp.data == null) {
+            resp.data == null ||
+            resp.data!.trim().isEmpty) {
           return const [];
         }
-        return resp.data!
+        final decoded = jsonDecode(resp.data!);
+        if (decoded is! List) return const [];
+        return decoded
             .whereType<Map<String, dynamic>>()
             .map(_LrcLibCandidate.fromJson)
             .toList();
@@ -232,6 +251,13 @@ class LyricsService {
     if (tracks.isEmpty && album != null && album.trim().isNotEmpty) {
       tracks = await queryLrcLib({
         'track_name': cleanTitle,
+        if (cleanArtist.isNotEmpty) 'artist_name': cleanArtist,
+      });
+    }
+
+    if (tracks.isEmpty && strippedTitle.isNotEmpty && strippedTitle != cleanTitle) {
+      tracks = await queryLrcLib({
+        'track_name': strippedTitle,
         if (cleanArtist.isNotEmpty) 'artist_name': cleanArtist,
       });
     }
@@ -371,6 +397,13 @@ class LyricsService {
 
   static String cleanSongTitle(String title) {
     return title.replaceAll(_reNoiseParens, '').trim();
+  }
+
+  static String _stripAllParentheticals(String title) {
+    return title
+        .replaceAll(RegExp(r'\s*[\(\[][^\)\]]*[\)\]]'), '')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
   }
 
   static final RegExp _reLineTag =

@@ -6,8 +6,10 @@ import '../../providers/browse_provider.dart';
 import '../../providers/library_provider.dart';
 import '../../providers/player_provider.dart';
 import '../../providers/service_providers.dart';
+import '../../providers/settings_provider.dart';
 import '../widgets/media_card.dart';
 import '../widgets/mini_player_bar.dart';
+import '../widgets/onda_icons.dart';
 import '../widgets/track_tile.dart';
 import '../widgets/velune_artwork.dart';
 
@@ -38,6 +40,7 @@ class AlbumDetailScreen extends ConsumerWidget {
                   '${album.tracks.length} tracks',
                 ].join(' · '),
                 description: album.description,
+                playLabel: 'Play Album',
                 onPlayAll: album.tracks.isEmpty
                     ? null
                     : () => ref.read(playerProvider.notifier).playTrack(
@@ -138,6 +141,7 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
                   if (pl.trackCountText != null) pl.trackCountText!,
                 ].join(' · '),
                 description: pl.description,
+                playLabel: 'Play all',
                 onPlayAll: allTracks.isEmpty
                     ? null
                     : () => ref.read(playerProvider.notifier).playTrack(
@@ -215,6 +219,7 @@ class LocalPlaylistDetailScreen extends ConsumerWidget {
                   thumbnail: detail.playlist.coverThumbnail ?? '',
                   title: detail.playlist.name,
                   subtitle: '${tracks.length} tracks · Stored locally',
+                  playLabel: 'Play all',
                   onPlayAll: tracks.isEmpty
                       ? null
                       : () => ref.read(playerProvider.notifier).playTrack(
@@ -392,11 +397,12 @@ class ArtistDetailScreen extends ConsumerWidget {
   }
 }
 
-class _HeaderCard extends StatelessWidget {
+class _HeaderCard extends ConsumerWidget {
   final String thumbnail;
   final String title;
   final String subtitle;
   final String? description;
+  final String playLabel;
   final VoidCallback? onPlayAll;
   final VoidCallback? onShuffle;
 
@@ -405,78 +411,138 @@ class _HeaderCard extends StatelessWidget {
     required this.title,
     required this.subtitle,
     this.description,
+    this.playLabel = 'Play all',
     this.onPlayAll,
     this.onShuffle,
   });
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final palette = ref.watch(activePaletteProvider);
     return Container(
-      padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: VeluneColors.bgSurface,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: VeluneColors.hairline),
+        borderRadius: BorderRadius.circular(26),
       ),
+      clipBehavior: Clip.antiAlias,
       child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              VeluneArtwork(url: thumbnail, size: 96, radius: 14),
-              const SizedBox(width: 14),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      title,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.headlineSmall,
+          SizedBox(
+            height: 230,
+            width: double.infinity,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                if (thumbnail.isNotEmpty)
+                  OndaHdArtwork(
+                    url: thumbnail,
+                    googleSize: 1200,
+                    cropLetterboxOnFallback: true,
+                    errorBuilder: (_) =>
+                        Container(color: VeluneColors.bgElevated),
+                  )
+                else
+                  Container(color: VeluneColors.bgElevated),
+                DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      stops: const [0.0, 0.45, 0.78, 1.0],
+                      colors: [
+                        Colors.transparent,
+                        Colors.black.withValues(alpha: 0.32),
+                        VeluneColors.bgSurface.withValues(alpha: 0.88),
+                        VeluneColors.bgSurface,
+                      ],
                     ),
-                    const SizedBox(height: 5),
-                    Text(
-                      subtitle,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: VeluneColors.ink2,
-                        fontSize: 12.5,
+                  ),
+                ),
+                Positioned(
+                  left: 18,
+                  right: 18,
+                  bottom: 14,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: ondaEditorialStyle(
+                          fontSize: 26,
+                          fontWeight: FontWeight.w600,
+                          height: 1.1,
+                        ),
+                      ),
+                      const SizedBox(height: 5),
+                      Text(
+                        subtitle,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: VeluneColors.ink1.withValues(alpha: 0.78),
+                          fontSize: 12.5,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(18, 4, 18, 18),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (description != null && description!.isNotEmpty) ...[
+                  Text(
+                    description!,
+                    maxLines: 3,
+                    overflow: TextOverflow.ellipsis,
+                    style:
+                        const TextStyle(color: VeluneColors.ink2, fontSize: 12.5),
+                  ),
+                  const SizedBox(height: 14),
+                ],
+                Row(
+                  children: [
+                    Expanded(
+                      flex: 3,
+                      child: FilledButton.icon(
+                        onPressed: onPlayAll,
+                        icon: const OndaIcon(
+                          OndaGlyph.play,
+                          size: 16,
+                          color: VeluneColors.bgBase,
+                        ),
+                        label: Text(playLabel),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      flex: 2,
+                      child: FilledButton.icon(
+                        onPressed: onShuffle,
+                        style: FilledButton.styleFrom(
+                          backgroundColor: VeluneColors.bgElevated,
+                          foregroundColor: VeluneColors.ink1,
+                          elevation: 0,
+                        ),
+                        icon: OndaIcon(
+                          OndaGlyph.shuffle,
+                          size: 16,
+                          color: palette.accent,
+                        ),
+                        label: const Text('Shuffle'),
                       ),
                     ),
                   ],
                 ),
-              ),
-            ],
-          ),
-          if (description != null && description!.isNotEmpty) ...[
-            const SizedBox(height: 10),
-            Text(
-              description!,
-              maxLines: 3,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(color: VeluneColors.ink2, fontSize: 12.5),
+              ],
             ),
-          ],
-          const SizedBox(height: 14),
-          Row(
-            children: [
-              Expanded(
-                child: FilledButton.icon(
-                  onPressed: onPlayAll,
-                  icon: const Icon(Icons.play_arrow_rounded, size: 20),
-                  label: const Text('Play All'),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: OutlinedButton.icon(
-                  onPressed: onShuffle,
-                  icon: const Icon(Icons.shuffle_rounded, size: 18),
-                  label: const Text('Shuffle'),
-                ),
-              ),
-            ],
           ),
         ],
       ),

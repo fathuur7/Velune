@@ -12,6 +12,9 @@ class ExploreScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final feed = ref.watch(exploreFeedProvider);
     final palette = ref.watch(activePaletteProvider);
+    final topPad = MediaQuery.of(context).padding.top;
+    final visibleSections =
+        feed.sections.where((s) => s.items.isNotEmpty).toList();
 
     return RefreshIndicator(
       color: palette.accent,
@@ -19,16 +22,45 @@ class ExploreScreen extends ConsumerWidget {
       onRefresh: () => ref.read(exploreFeedProvider.notifier).load(),
       child: CustomScrollView(
         slivers: [
-          SliverAppBar(
-            floating: true,
-            snap: true,
-            backgroundColor: VeluneColors.bgBase.withValues(alpha: 0.92),
-            title: const Text('Explore & Charts'),
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(18, topPad + 16, 18, 18),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'DISCOVER & CHARTS',
+                    style: ondaMastheadStyle(
+                      fontSize: 10,
+                      color: palette.accent,
+                      letterSpacing: 2.2,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Explore',
+                    style: ondaEditorialStyle(
+                      fontSize: 32,
+                      fontWeight: FontWeight.w600,
+                      letterSpacing: -0.9,
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  const Divider(
+                    height: 1,
+                    thickness: 1,
+                    color: VeluneColors.hairline,
+                  ),
+                ],
+              ),
+            ),
           ),
           if (feed.loading && feed.sections.isEmpty)
-            const SliverFillRemaining(
+            SliverFillRemaining(
               hasScrollBody: false,
-              child: Center(child: CircularProgressIndicator()),
+              child: Center(
+                child: CircularProgressIndicator(color: palette.accent),
+              ),
             )
           else if (feed.error != null && feed.sections.isEmpty)
             SliverFillRemaining(
@@ -54,11 +86,14 @@ class ExploreScreen extends ConsumerWidget {
           else ...[
             SliverList(
               delegate: SliverChildBuilderDelegate(
-                (_, i) => ShelfSectionView(section: feed.sections[i]),
-                childCount: feed.sections.length,
+                (_, i) => ShelfSectionView(
+                  section: visibleSections[i],
+                  sectionIndex: i,
+                ),
+                childCount: visibleSections.length,
               ),
             ),
-            const SliverToBoxAdapter(child: SizedBox(height: 110)),
+            const SliverToBoxAdapter(child: SizedBox(height: 180)),
           ],
         ],
       ),

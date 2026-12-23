@@ -1,6 +1,8 @@
 import 'dart:io';
 import 'package:dio/dio.dart';
 import '../core/models/music_models.dart';
+import '../core/utils/artwork_url.dart';
+import '../core/utils/text_sanitizer.dart';
 import 'auth_service.dart';
 
 class InnerTubeException implements Exception {
@@ -20,6 +22,7 @@ class DirectPlayerCandidate {
   final int? bitrateKbps;
   final double? loudnessDb;
   final int? durationSeconds;
+  final String? userAgent;
 
   const DirectPlayerCandidate({
     required this.url,
@@ -27,6 +30,7 @@ class DirectPlayerCandidate {
     this.bitrateKbps,
     this.loudnessDb,
     this.durationSeconds,
+    this.userAgent,
   });
 }
 
@@ -50,6 +54,7 @@ class DirectVideoCandidate {
   final int? fps;
   final int? bitrateKbps;
   final int? durationSeconds;
+  final String? userAgent;
 
   const DirectVideoCandidate({
     required this.url,
@@ -59,6 +64,7 @@ class DirectVideoCandidate {
     this.fps,
     this.bitrateKbps,
     this.durationSeconds,
+    this.userAgent,
   });
 }
 
@@ -91,7 +97,11 @@ class _PlayerClientSpec {
   final String version;
   final String id;
   final String userAgent;
+  final String apiUrl;
+  final bool includeVisitorData;
+  final bool includeOriginHeaders;
   final Map<String, dynamic> clientContext;
+  final Map<String, dynamic>? thirdParty;
 
   const _PlayerClientSpec({
     required this.name,
@@ -99,6 +109,10 @@ class _PlayerClientSpec {
     required this.id,
     required this.userAgent,
     required this.clientContext,
+    this.apiUrl = 'https://www.youtube.com/youtubei/v1/player?prettyPrint=false',
+    this.includeVisitorData = true,
+    this.includeOriginHeaders = false,
+    this.thirdParty,
   });
 }
 
@@ -178,6 +192,12 @@ class InnerTubeClient {
       await _postWebRemix('browse', {'browseId': 'FEmusic_home'});
     } catch (_) {}
     return _visitorData;
+  }
+
+  /// Clears cached `visitorData` so the next `/player` call negotiates a fresh
+  /// session token if YouTube throttles or rejects the previous visitor ID.
+  void resetVisitorData() {
+    _visitorData = null;
   }
 
   void _captureVisitorData(Map<String, dynamic> val) {
@@ -855,8 +875,31 @@ class InnerTubeClient {
         name: 'VISIONOS',
         version: '0.1',
         id: '101',
+        apiUrl: 'https://music.youtube.com/youtubei/v1/player?prettyPrint=false',
         userAgent:
             'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15',
+        includeVisitorData: true,
+        includeOriginHeaders: true,
+        clientContext: {
+          'clientName': 'VISIONOS',
+          'clientVersion': '0.1',
+          'osName': 'visionOS',
+          'osVersion': '1.3.21O771',
+          'deviceMake': 'Apple',
+          'deviceModel': 'RealityDevice14,1',
+          'hl': hl,
+          'gl': gl,
+        },
+      ),
+      _PlayerClientSpec(
+        name: 'VISIONOS',
+        version: '0.1',
+        id: '101',
+        apiUrl: 'https://www.youtube.com/youtubei/v1/player?prettyPrint=false',
+        userAgent:
+            'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15',
+        includeVisitorData: true,
+        includeOriginHeaders: false,
         clientContext: {
           'clientName': 'VISIONOS',
           'clientVersion': '0.1',
@@ -870,151 +913,219 @@ class InnerTubeClient {
       ),
       _PlayerClientSpec(
         name: 'ANDROID_VR',
-        version: '1.37',
+        version: '1.65.10',
         id: '28',
         userAgent:
-            'com.google.android.apps.youtube.vr.oculus/1.37 (Linux; U; Android 12; en_US; Quest 3; Build/SQ3A.220605.009.A1; Cronet/107.0.5284.2)',
+            'com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip',
+        includeVisitorData: true,
+        includeOriginHeaders: false,
         clientContext: {
           'clientName': 'ANDROID_VR',
-          'clientVersion': '1.37',
+          'clientVersion': '1.65.10',
           'osName': 'Android',
-          'osVersion': '12',
+          'osVersion': '12L',
           'deviceMake': 'Oculus',
           'deviceModel': 'Quest 3',
-          'androidSdkVersion': '32',
+          'androidSdkVersion': 32,
           'hl': hl,
           'gl': gl,
         },
       ),
-      _PlayerClientSpec(
-        name: 'ANDROID_VR',
-        version: '1.61.48',
-        id: '28',
-        userAgent:
-            'com.google.android.apps.youtube.vr.oculus/1.61.48 (Linux; U; Android 12; en_US; Quest 3; Build/SQ3A.220605.009.A1; Cronet/132.0.6808.3)',
-        clientContext: {
-          'clientName': 'ANDROID_VR',
-          'clientVersion': '1.61.48',
-          'osName': 'Android',
-          'osVersion': '12',
-          'deviceMake': 'Oculus',
-          'deviceModel': 'Quest 3',
-          'androidSdkVersion': '32',
-          'hl': hl,
-          'gl': gl,
-        },
-      ),
-      _PlayerClientSpec(
-        name: 'ANDROID_VR',
-        version: '1.43.32',
-        id: '28',
-        userAgent:
-            'com.google.android.apps.youtube.vr.oculus/1.43.32 (Linux; U; Android 12; en_US; Quest 3; Build/SQ3A.220605.009.A1; Cronet/107.0.5284.2)',
-        clientContext: {
-          'clientName': 'ANDROID_VR',
-          'clientVersion': '1.43.32',
-          'osName': 'Android',
-          'osVersion': '12',
-          'deviceMake': 'Oculus',
-          'deviceModel': 'Quest 3',
-          'androidSdkVersion': '32',
-          'hl': hl,
-          'gl': gl,
-        },
-      ),
-      _PlayerClientSpec(
-        name: 'ANDROID_MUSIC',
-        version: '7.27.52',
-        id: '21',
-        userAgent:
-            'com.google.android.apps.youtube.music/7.27.52 (Linux; U; Android 15; en_US; Pixel 9 Pro; Build/AP4A.250205.002; Cronet/132.0.6834.79) gzip',
-        clientContext: {
-          'clientName': 'ANDROID_MUSIC',
-          'clientVersion': '7.27.52',
-          'osName': 'Android',
-          'osVersion': '15',
-          'deviceMake': 'Google',
-          'deviceModel': 'Pixel 9 Pro',
-          'androidSdkVersion': '35',
-          'hl': hl,
-          'gl': gl,
-        },
-      ),
-      _PlayerClientSpec(
-        name: 'IOS_MUSIC',
-        version: '7.27.0',
-        id: '26',
-        userAgent:
-            'com.google.ios.youtubemusic/7.27.0 (iPhone16,2; U; CPU iOS 17_5_1 like Mac OS X;)',
-        clientContext: {
-          'clientName': 'IOS_MUSIC',
-          'clientVersion': '7.27.0',
-          'osName': 'iOS',
-          'osVersion': '17.5.1.21F90',
-          'deviceMake': 'Apple',
-          'deviceModel': 'iPhone16,2',
-          'hl': hl,
-          'gl': gl,
-        },
-      ),
-    ];
-
-    if (includeIos) {
-      list.add(
+      if (includeIos)
         _PlayerClientSpec(
           name: 'IOS',
-          version: '19.29.1',
+          version: '20.10.4',
           id: '5',
           userAgent:
-              'com.google.ios.youtube/19.29.1 (iPhone16,2; U; CPU iOS 17_5_1 like Mac OS X;)',
+              'com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)',
+          includeVisitorData: false,
+          includeOriginHeaders: false,
           clientContext: {
             'clientName': 'IOS',
-            'clientVersion': '19.29.1',
-            'osVersion': '17.5.1.21F90',
+            'clientVersion': '20.10.4',
+            'osName': 'iPhone',
+            'osVersion': '18.3.2.22D82',
+            'deviceMake': 'Apple',
+            'deviceModel': 'iPhone16,2',
             'hl': hl,
             'gl': gl,
           },
         ),
-      );
-    }
+      if (includeIos)
+        _PlayerClientSpec(
+          name: 'IOS',
+          version: '20.14.2',
+          id: '5',
+          userAgent:
+              'com.google.ios.youtube/20.14.2 (iPhone16,2; U; CPU iOS 18_4 like Mac OS X;)',
+          includeVisitorData: true,
+          includeOriginHeaders: false,
+          clientContext: {
+            'clientName': 'IOS',
+            'clientVersion': '20.14.2',
+            'osName': 'iPhone',
+            'osVersion': '18.4.0.22E240',
+            'deviceMake': 'Apple',
+            'deviceModel': 'iPhone16,2',
+            'hl': hl,
+            'gl': gl,
+          },
+        ),
+      _PlayerClientSpec(
+        name: 'ANDROID',
+        version: '19.44.38',
+        id: '3',
+        userAgent:
+            'com.google.android.youtube/19.44.38 (Linux; U; Android 14) gzip',
+        includeVisitorData: true,
+        includeOriginHeaders: false,
+        clientContext: {
+          'clientName': 'ANDROID',
+          'clientVersion': '19.44.38',
+          'osName': 'Android',
+          'osVersion': '14',
+          'androidSdkVersion': 34,
+          'hl': hl,
+          'gl': gl,
+        },
+      ),
+      _PlayerClientSpec(
+        name: 'TVHTML5_SIMPLY_EMBEDDED_PLAYER',
+        version: '2.0',
+        id: '85',
+        userAgent: _userAgentWeb,
+        includeVisitorData: true,
+        includeOriginHeaders: false,
+        clientContext: {
+          'clientName': 'TVHTML5_SIMPLY_EMBEDDED_PLAYER',
+          'clientVersion': '2.0',
+          'clientScreen': 'EMBED',
+          'hl': hl,
+          'gl': gl,
+        },
+        thirdParty: {'embedUrl': _originYtm},
+      ),
+    ];
     return list;
   }
 
-  /// Queries InnerTube `/player` cascade for direct unencrypted audio stream.
+  /// Verifies that ExoPlayer/AVPlayer can open an unbounded stream (`Range: bytes=0-`)
+  /// without hitting YouTube's PO-token HTTP 403 gate. Uses `ResponseType.stream` and
+  /// cancels immediately after headers arrive so virtually zero bytes are downloaded.
+  Future<bool> _probeStreamUrl(
+    String url, {
+    required String userAgent,
+    bool includeOriginHeaders = false,
+  }) async {
+    final cancel = CancelToken();
+    try {
+      final headers = <String, dynamic>{
+        'User-Agent': userAgent,
+        'Accept-Encoding': 'identity',
+        'Range': 'bytes=0-',
+      };
+      if (includeOriginHeaders) {
+        headers['Origin'] = _originYtm;
+        headers['Referer'] = _refererYtm;
+      }
+      final resp = await _dio.get<ResponseBody>(
+        url,
+        cancelToken: cancel,
+        options: Options(
+          responseType: ResponseType.stream,
+          headers: headers,
+          followRedirects: true,
+          maxRedirects: 5,
+          receiveTimeout: const Duration(seconds: 7),
+          sendTimeout: const Duration(seconds: 6),
+          validateStatus: (s) => s != null && s < 500,
+        ),
+      );
+      final code = resp.statusCode ?? 0;
+      try {
+        final sub = resp.data?.stream.listen((_) {}, onError: (_) {});
+        await sub?.cancel();
+      } catch (_) {}
+      if (!cancel.isCancelled) cancel.cancel('probe_done');
+      return code == 200 || code == 206;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Queries InnerTube `/player` cascade for a verified direct unencrypted audio stream.
   /// On iOS/macOS, strongly prefers AAC (`audio/mp4`) because AVPlayer cannot decode WebM/Opus.
   Future<PlayerMetadata> fetchPlayerMetadata(
     String videoId, {
     bool? preferAacOverride,
   }) async {
     final preferAac = preferAacOverride ?? (Platform.isIOS || Platform.isMacOS);
+    final hadCachedVisitor =
+        _visitorData != null && _visitorData!.isNotEmpty;
+    final first = await _fetchPlayerMetadataPass(
+      videoId,
+      preferAac: preferAac,
+      clients: _playerClients(includeIos: true),
+    );
+    if (first.directAudio != null) return first;
+
+    // If visitorData was stale/rate-limited, refresh once and retry fast clients
+    if (hadCachedVisitor) {
+      resetVisitorData();
+      final retry = await _fetchPlayerMetadataPass(
+        videoId,
+        preferAac: preferAac,
+        clients: _playerClients(includeIos: false).take(3).toList(),
+      );
+      if (retry.directAudio != null) return retry;
+    }
+    return first;
+  }
+
+  Future<PlayerMetadata> _fetchPlayerMetadataPass(
+    String videoId, {
+    required bool preferAac,
+    required List<_PlayerClientSpec> clients,
+  }) async {
     final vd = await _ensureVisitorData();
 
     double? fallbackLoudness;
     int? fallbackDuration;
 
-    for (final spec in _playerClients(includeIos: true)) {
+    for (final spec in clients) {
       final ctx = Map<String, dynamic>.from(spec.clientContext);
-      if (vd != null && vd.isNotEmpty) ctx['visitorData'] = vd;
+      if (spec.includeVisitorData && vd != null && vd.isNotEmpty) {
+        ctx['visitorData'] = vd;
+      }
 
       final headers = <String, dynamic>{
         'User-Agent': spec.userAgent,
         'X-Goog-Api-Format-Version': '1',
         'X-YouTube-Client-Name': spec.id,
         'X-YouTube-Client-Version': spec.version,
-        'X-Origin': _originYtm,
-        'Referer': _refererYtm,
         'Content-Type': 'application/json',
       };
-      if (vd != null && vd.isNotEmpty) headers['X-Goog-Visitor-Id'] = vd;
+      if (spec.includeOriginHeaders) {
+        headers['X-Origin'] = _originYtm;
+        headers['Referer'] = _refererYtm;
+      }
+      if (spec.includeVisitorData && vd != null && vd.isNotEmpty) {
+        headers['X-Goog-Visitor-Id'] = vd;
+      }
+
+      final contextMap = <String, dynamic>{'client': ctx};
+      if (spec.thirdParty != null) {
+        contextMap['thirdParty'] = spec.thirdParty;
+      }
 
       try {
         final resp = await _dio.post<Map<String, dynamic>>(
-          'https://music.youtube.com/youtubei/v1/player?prettyPrint=false',
+          spec.apiUrl,
           data: {
             'videoId': videoId,
             'contentCheckOk': true,
             'racyCheckOk': true,
-            'context': {'client': ctx},
+            'context': contextMap,
           },
           options: Options(
             headers: headers,
@@ -1041,20 +1152,49 @@ class InnerTubeClient {
         if (status != 'OK') continue;
 
         final adaptive = _ptr(val, ['streamingData', 'adaptiveFormats']);
-        if (adaptive is List) {
-          final best = pickBestDirectAudioFormat(
-            adaptive,
-            loudnessDb: loudness ?? fallbackLoudness,
-            durationSeconds: duration ?? fallbackDuration,
-            preferAac: preferAac,
-          );
-          if (best != null) {
+        final muxed = _ptr(val, ['streamingData', 'formats']);
+        final ranked = rankDirectAudioFormats(
+          adaptive is List ? adaptive : const [],
+          muxedFormats: muxed is List ? muxed : null,
+          loudnessDb: loudness ?? fallbackLoudness,
+          durationSeconds: duration ?? fallbackDuration,
+          preferAac: preferAac,
+          userAgent: spec.userAgent,
+        );
+        // Probe up to 3 top candidates (e.g. Opus -> AAC -> muxed MP4) before switching clients
+        for (final cand in ranked.take(3)) {
+          if (await _probeStreamUrl(
+            cand.url,
+            userAgent: spec.userAgent,
+            includeOriginHeaders: spec.includeOriginHeaders,
+          )) {
             return PlayerMetadata(
               loudnessDb: loudness ?? fallbackLoudness,
               durationSeconds: duration ?? fallbackDuration,
-              directAudio: best,
+              directAudio: cand,
             );
           }
+        }
+        // HLS manifest fallback (supported natively by ExoPlayer & AVPlayer)
+        final hlsUrl = _ptr(val, ['streamingData', 'hlsManifestUrl']) as String?;
+        if (hlsUrl != null &&
+            hlsUrl.startsWith('https://') &&
+            await _probeStreamUrl(
+              hlsUrl,
+              userAgent: spec.userAgent,
+              includeOriginHeaders: spec.includeOriginHeaders,
+            )) {
+          return PlayerMetadata(
+            loudnessDb: loudness ?? fallbackLoudness,
+            durationSeconds: duration ?? fallbackDuration,
+            directAudio: DirectPlayerCandidate(
+              url: hlsUrl,
+              mimeType: 'application/x-mpegURL',
+              loudnessDb: loudness ?? fallbackLoudness,
+              durationSeconds: duration ?? fallbackDuration,
+              userAgent: spec.userAgent,
+            ),
+          );
         }
       } catch (_) {
         continue;
@@ -1076,7 +1216,9 @@ class InnerTubeClient {
     String? title,
     String? artist,
   }) async {
-    final primary = await fetchVideoPlayerMetadata(trackVideoId, maxHeight);
+    final primaryFuture = fetchVideoPlayerMetadata(trackVideoId, maxHeight);
+    final counterpartFuture = getMvCounterpart(trackVideoId);
+    final primary = await primaryFuture;
     if (!primary.isArtTrack && primary.directVideo != null) {
       final v = primary.directVideo!;
       return ResolvedVideoInfo(
@@ -1091,34 +1233,79 @@ class InnerTubeClient {
         durationSeconds: v.durationSeconds ?? primary.durationSeconds,
         source: 'innertube',
         isCounterpart: false,
+        userAgent: v.userAgent,
       );
     }
 
-    // Look up official MV counterpart via /next
-    String? mvId = await getMvCounterpart(trackVideoId);
-    if (mvId == null && title != null && title.trim().isNotEmpty) {
-      // Fallback: search official video on YouTube Music
-      try {
-        final q = artist != null && artist.trim().isNotEmpty
-            ? '$title $artist official music video'
-            : '$title official music video';
-        final sr = await search(q, 'videos');
-        for (final sec in sr.sections) {
-          for (final item in sec.items) {
-            if (item is SongBrowseItem && item.track.videoId != trackVideoId) {
-              mvId = item.track.videoId;
-              break;
-            }
-          }
-          if (mvId != null) break;
-        }
-      } catch (_) {}
+    // Fast path: YouTube Music's official MV counterpart was already fetched in parallel
+    final triedIds = <String>{trackVideoId};
+    final cp = await counterpartFuture;
+    if (cp != null && cp.isNotEmpty && triedIds.add(cp)) {
+      final cpMeta = await fetchVideoPlayerMetadata(cp, maxHeight);
+      final v = cpMeta.directVideo;
+      if (v != null && !cpMeta.isArtTrack) {
+        return ResolvedVideoInfo(
+          videoId: cp,
+          trackVideoId: trackVideoId,
+          streamUrl: v.url,
+          mimeType: v.mimeType,
+          width: v.width,
+          height: v.height,
+          fps: v.fps,
+          bitrateKbps: v.bitrateKbps,
+          durationSeconds: v.durationSeconds ?? cpMeta.durationSeconds,
+          source: 'innertube',
+          isCounterpart: true,
+          userAgent: v.userAgent,
+        );
+      }
     }
 
-    if (mvId != null) {
+    // Fallback: search official video on YouTube Music
+    final candidates = <String>[];
+    if (title != null && title.trim().isNotEmpty) {
+      final cleanTitle = title
+          .replaceAll(
+            RegExp(
+              r'\s*[\(\[](official\s+(music\s+)?video|official\s+audio|lyrics?|visualizer|hd|4k|audio|m/?v)[\)\]]',
+              caseSensitive: false,
+            ),
+            '',
+          )
+          .trim();
+      final queries = <String>[
+        if (artist != null && artist.trim().isNotEmpty)
+          '$artist $cleanTitle MV'
+        else
+          '$cleanTitle MV',
+        if (artist != null && artist.trim().isNotEmpty)
+          '$artist $cleanTitle'
+        else
+          cleanTitle,
+      ];
+      for (final q in queries) {
+        if (candidates.length >= 3) break;
+        try {
+          final sr = await search(q, 'videos');
+          for (final sec in sr.sections) {
+            for (final item in sec.items) {
+              if (item is SongBrowseItem &&
+                  item.track.videoId.isNotEmpty &&
+                  triedIds.add(item.track.videoId)) {
+                candidates.add(item.track.videoId);
+                if (candidates.length >= 3) break;
+              }
+            }
+            if (candidates.length >= 3) break;
+          }
+        } catch (_) {}
+      }
+    }
+
+    for (final mvId in candidates.take(3)) {
       final cpMeta = await fetchVideoPlayerMetadata(mvId, maxHeight);
-      if (cpMeta.directVideo != null) {
-        final v = cpMeta.directVideo!;
+      final v = cpMeta.directVideo;
+      if (v != null && !cpMeta.isArtTrack) {
         return ResolvedVideoInfo(
           videoId: mvId,
           trackVideoId: trackVideoId,
@@ -1131,6 +1318,7 @@ class InnerTubeClient {
           durationSeconds: v.durationSeconds ?? cpMeta.durationSeconds,
           source: 'innertube',
           isCounterpart: true,
+          userAgent: v.userAgent,
         );
       }
     }
@@ -1150,6 +1338,7 @@ class InnerTubeClient {
         durationSeconds: v.durationSeconds ?? primary.durationSeconds,
         source: 'innertube',
         isCounterpart: false,
+        userAgent: v.userAgent,
       );
     }
     return null;
@@ -1163,24 +1352,30 @@ class InnerTubeClient {
     int? fallbackDuration;
     var fallbackArtTrack = false;
 
-    for (final spec in _playerClients(includeIos: false)) {
+    for (final spec in _playerClients(includeIos: true)) {
       final ctx = Map<String, dynamic>.from(spec.clientContext);
-      if (vd != null && vd.isNotEmpty) ctx['visitorData'] = vd;
+      if (spec.includeVisitorData && vd != null && vd.isNotEmpty) {
+        ctx['visitorData'] = vd;
+      }
 
       final headers = <String, dynamic>{
         'User-Agent': spec.userAgent,
         'X-Goog-Api-Format-Version': '1',
         'X-YouTube-Client-Name': spec.id,
         'X-YouTube-Client-Version': spec.version,
-        'X-Origin': _originYtm,
-        'Referer': _refererYtm,
         'Content-Type': 'application/json',
       };
-      if (vd != null && vd.isNotEmpty) headers['X-Goog-Visitor-Id'] = vd;
+      if (spec.includeOriginHeaders) {
+        headers['X-Origin'] = _originYtm;
+        headers['Referer'] = _refererYtm;
+      }
+      if (spec.includeVisitorData && vd != null && vd.isNotEmpty) {
+        headers['X-Goog-Visitor-Id'] = vd;
+      }
 
       try {
         final resp = await _dio.post<Map<String, dynamic>>(
-          'https://music.youtube.com/youtubei/v1/player?prettyPrint=false',
+          spec.apiUrl,
           data: {
             'videoId': videoId,
             'contentCheckOk': true,
@@ -1229,15 +1424,25 @@ class InnerTubeClient {
           combined,
           maxHeight: maxHeight,
           durationSeconds: duration ?? fallbackDuration,
+          userAgent: spec.userAgent,
         );
         if (best != null) {
           final isArt =
               fallbackArtTrack || detectIsArtTrack(val, best.width, best.height);
-          return VideoPlayerMetadata(
-            isArtTrack: isArt,
-            durationSeconds: duration ?? fallbackDuration,
-            directVideo: best,
-          );
+          if (isArt) {
+            return VideoPlayerMetadata(
+              isArtTrack: true,
+              durationSeconds: duration ?? fallbackDuration,
+              directVideo: best,
+            );
+          }
+          if (await _probeStreamUrl(best.url, userAgent: spec.userAgent)) {
+            return VideoPlayerMetadata(
+              isArtTrack: false,
+              durationSeconds: duration ?? fallbackDuration,
+              directVideo: best,
+            );
+          }
         }
       } catch (_) {
         continue;
@@ -1253,14 +1458,17 @@ class InnerTubeClient {
 
   // --- Pure Static Parsers & Format Selectors (Unit-Testable) ---
 
-  static DirectPlayerCandidate? pickBestDirectAudioFormat(
+  /// Ranks all direct unencrypted audio candidates (audio-only adaptive first,
+  /// then muxed MP4 fallback) from highest quality/compatibility to lowest.
+  static List<DirectPlayerCandidate> rankDirectAudioFormats(
     List<dynamic> formats, {
+    List<dynamic>? muxedFormats,
     double? loudnessDb,
     int? durationSeconds,
     bool preferAac = false,
+    String? userAgent,
   }) {
-    int? bestScore;
-    DirectPlayerCandidate? best;
+    final scored = <({int score, DirectPlayerCandidate candidate})>[];
 
     for (final raw in formats) {
       if (raw is! Map<String, dynamic>) continue;
@@ -1291,21 +1499,64 @@ class InnerTubeClient {
         }
       }
 
-      final score = bitrate + codecBonus;
+      final score = 1000000 + bitrate + codecBonus;
       final cleanMime = mime.split(';').first.trim();
 
-      if (bestScore == null || score > bestScore) {
-        bestScore = score;
-        best = DirectPlayerCandidate(
+      scored.add((
+        score: score,
+        candidate: DirectPlayerCandidate(
           url: url,
           mimeType: cleanMime.isEmpty ? 'audio/mp4' : cleanMime,
           bitrateKbps: bitrate > 0 ? bitrate ~/ 1000 : null,
           loudnessDb: loudnessDb,
           durationSeconds: durationSeconds,
-        );
+          userAgent: userAgent,
+        ),
+      ));
+    }
+
+    if (muxedFormats != null) {
+      for (final raw in muxedFormats) {
+        if (raw is! Map<String, dynamic>) continue;
+        final mime = (raw['mimeType'] as String?) ?? '';
+        if (!mime.contains('mp4')) continue;
+        final url = raw['url'] as String?;
+        if (url == null || !url.startsWith('https://')) continue;
+        final bitrate =
+            ((raw['averageBitrate'] ?? raw['bitrate']) as num?)?.toInt() ?? 0;
+        scored.add((
+          score: bitrate,
+          candidate: DirectPlayerCandidate(
+            url: url,
+            mimeType: 'audio/mp4',
+            bitrateKbps: bitrate > 0 ? (bitrate ~/ 1000).clamp(64, 192) : 128,
+            loudnessDb: loudnessDb,
+            durationSeconds: durationSeconds,
+            userAgent: userAgent,
+          ),
+        ));
       }
     }
-    return best;
+
+    scored.sort((a, b) => b.score.compareTo(a.score));
+    return scored.map((e) => e.candidate).toList();
+  }
+
+  static DirectPlayerCandidate? pickBestDirectAudioFormat(
+    List<dynamic> formats, {
+    double? loudnessDb,
+    int? durationSeconds,
+    bool preferAac = false,
+    String? userAgent,
+  }) {
+    final ranked = rankDirectAudioFormats(
+      formats,
+      loudnessDb: loudnessDb,
+      durationSeconds: durationSeconds,
+      preferAac: preferAac,
+      userAgent: userAgent,
+    );
+    return ranked.isEmpty ? null : ranked.first;
   }
 
   static bool detectIsArtTrack(
@@ -1336,6 +1587,7 @@ class InnerTubeClient {
     List<dynamic> formats, {
     required int maxHeight,
     int? durationSeconds,
+    String? userAgent,
   }) {
     int? bestScore;
     DirectVideoCandidate? best;
@@ -1387,6 +1639,7 @@ class InnerTubeClient {
           fps: fps,
           bitrateKbps: bitrate > 0 ? bitrate ~/ 1000 : null,
           durationSeconds: durationSeconds,
+          userAgent: userAgent,
         );
       }
     }
@@ -1587,9 +1840,47 @@ class InnerTubeClient {
     ]);
     if (contents is! List) return sections;
 
-    for (final entry in contents) {
-      if (entry is! Map<String, dynamic>) continue;
+    final looseItems = <BrowseItem>[];
+    void flushLoose() {
+      if (looseItems.isNotEmpty) {
+        sections.add(
+          ShelfSection(
+            title: sections.isEmpty ? 'Results' : 'More results',
+            layout: 'list',
+            items: _dedupeBrowseItems(List<BrowseItem>.from(looseItems)),
+          ),
+        );
+        looseItems.clear();
+      }
+    }
+
+    void handleEntry(dynamic entry) {
+      if (entry is! Map<String, dynamic>) return;
+      if (entry['itemSectionRenderer'] is Map<String, dynamic>) {
+        final inner = _ptr(entry, ['itemSectionRenderer', 'contents']);
+        if (inner is List) {
+          for (final child in inner) {
+            handleEntry(child);
+          }
+        }
+        return;
+      }
+      if (entry['musicResponsiveListItemRenderer'] is Map<String, dynamic>) {
+        final item = parseResponsiveListItem(
+          entry['musicResponsiveListItemRenderer'] as Map<String, dynamic>,
+        );
+        if (item != null) looseItems.add(item);
+        return;
+      }
+      if (entry['musicTwoRowItemRenderer'] is Map<String, dynamic>) {
+        final item = parseTwoRowItem(
+          entry['musicTwoRowItemRenderer'] as Map<String, dynamic>,
+        );
+        if (item != null) looseItems.add(item);
+        return;
+      }
       if (entry['musicCardShelfRenderer'] is Map<String, dynamic>) {
+        flushLoose();
         final card = entry['musicCardShelfRenderer'] as Map<String, dynamic>;
         final title = _nonEmptyOr(
           _runsToString(
@@ -1600,12 +1891,22 @@ class InnerTubeClient {
         final items = <BrowseItem>[];
         final top = _parseCardShelfTopItem(card);
         if (top != null) items.add(top);
+        final fallbackArtist = top is ArtistBrowseItem
+            ? ArtistRef(name: top.name, browseId: top.browseId)
+            : null;
         final sub = card['contents'];
         if (sub is List) {
           for (final raw in sub) {
             final mrlir = _ptr(raw, ['musicResponsiveListItemRenderer']);
             if (mrlir is Map<String, dynamic>) {
-              final item = parseResponsiveListItem(mrlir);
+              var item = parseResponsiveListItem(mrlir);
+              if (item is SongBrowseItem &&
+                  item.track.artists.isEmpty &&
+                  fallbackArtist != null) {
+                item = SongBrowseItem(
+                  item.track.copyWith(artists: [fallbackArtist]),
+                );
+              }
               if (item != null) items.add(item);
             }
           }
@@ -1620,6 +1921,7 @@ class InnerTubeClient {
           );
         }
       } else if (entry['musicShelfRenderer'] is Map<String, dynamic>) {
+        flushLoose();
         final shelf = entry['musicShelfRenderer'] as Map<String, dynamic>;
         final title = _nonEmptyOr(_runsToString(shelf['title']), 'Results');
         final items = <BrowseItem>[];
@@ -1643,6 +1945,7 @@ class InnerTubeClient {
           );
         }
       } else if (entry['musicCarouselShelfRenderer'] is Map<String, dynamic>) {
+        flushLoose();
         final carousel =
             entry['musicCarouselShelfRenderer'] as Map<String, dynamic>;
         final title = _nonEmptyOr(
@@ -1673,6 +1976,11 @@ class InnerTubeClient {
         }
       }
     }
+
+    for (final entry in contents) {
+      handleEntry(entry);
+    }
+    flushLoose();
     return sections;
   }
 
@@ -1689,26 +1997,33 @@ class InnerTubeClient {
           ['continuationContents', 'sectionListContinuation', 'contents'],
         );
 
-    if (list is List) {
-      for (final raw in list) {
-        if (raw is! Map<String, dynamic>) continue;
-        if (raw['musicResponsiveListItemRenderer'] is Map<String, dynamic>) {
-          final item = parseResponsiveListItem(
-            raw['musicResponsiveListItemRenderer'] as Map<String, dynamic>,
-          );
-          if (item != null) items.add(item);
-        } else if (raw['musicShelfRenderer'] is Map<String, dynamic>) {
-          final sub = _ptr(raw, ['musicShelfRenderer', 'contents']);
-          if (sub is List) {
-            for (final entry in sub) {
-              final mrlir = _ptr(entry, ['musicResponsiveListItemRenderer']);
-              if (mrlir is Map<String, dynamic>) {
-                final item = parseResponsiveListItem(mrlir);
-                if (item != null) items.add(item);
-              }
-            }
+    void collectCont(dynamic raw) {
+      if (raw is! Map<String, dynamic>) return;
+      if (raw['itemSectionRenderer'] is Map<String, dynamic>) {
+        final inner = _ptr(raw, ['itemSectionRenderer', 'contents']);
+        if (inner is List) {
+          for (final child in inner) {
+            collectCont(child);
           }
         }
+      } else if (raw['musicResponsiveListItemRenderer'] is Map<String, dynamic>) {
+        final item = parseResponsiveListItem(
+          raw['musicResponsiveListItemRenderer'] as Map<String, dynamic>,
+        );
+        if (item != null) items.add(item);
+      } else if (raw['musicShelfRenderer'] is Map<String, dynamic>) {
+        final sub = _ptr(raw, ['musicShelfRenderer', 'contents']);
+        if (sub is List) {
+          for (final entry in sub) {
+            collectCont(entry);
+          }
+        }
+      }
+    }
+
+    if (list is List) {
+      for (final raw in list) {
+        collectCont(raw);
       }
     }
 
@@ -2023,7 +2338,9 @@ class InnerTubeClient {
       );
       if (runs is List) {
         for (final r in runs) {
-          final txt = (r is Map ? r['text'] as String? : null)?.trim() ?? '';
+          final txt = stripEmojis(
+            (r is Map ? r['text'] as String? : null)?.trim() ?? '',
+          );
           final low = txt.toLowerCase();
           if (txt.isEmpty ||
               txt == '•' ||
@@ -2266,13 +2583,7 @@ class InnerTubeClient {
   }
 
   static String upscaleThumbnailUrl(String url) {
-    if (url.contains('lh3.googleusercontent.com')) {
-      final idx = url.lastIndexOf('=');
-      if (idx > 0) {
-        return '${url.substring(0, idx)}=w544-h544-l90-rj';
-      }
-    }
-    return url;
+    return upgradeArtworkUrl(url, googleSize: 1200);
   }
 
   // --- Internal JSON Helpers ---
@@ -2344,19 +2655,21 @@ class InnerTubeClient {
     if (node == null) return '';
     if (node is Map) {
       final simple = node['simpleText'];
-      if (simple is String) return simple.trim();
+      if (simple is String) return stripEmojis(simple);
       final runs = node['runs'];
       if (runs is List) {
-        return runs
-            .map((r) => (r is Map ? r['text'] as String? : null) ?? '')
-            .join()
-            .trim();
+        return stripEmojis(
+          runs
+              .map((r) => (r is Map ? r['text'] as String? : null) ?? '')
+              .join(),
+        );
       }
     } else if (node is List) {
-      return node
-          .map((r) => (r is Map ? r['text'] as String? : null) ?? '')
-          .join()
-          .trim();
+      return stripEmojis(
+        node
+            .map((r) => (r is Map ? r['text'] as String? : null) ?? '')
+            .join(),
+      );
     }
     return '';
   }
@@ -2366,7 +2679,7 @@ class InnerTubeClient {
     final out = <ArtistRef>[];
     for (final run in runs) {
       if (run is! Map) continue;
-      final text = (run['text'] as String?)?.trim() ?? '';
+      final text = stripEmojis((run['text'] as String?) ?? '');
       if (text.isEmpty) continue;
       final browseId =
           _ptr(run, ['navigationEndpoint', 'browseEndpoint', 'browseId'])
@@ -2391,7 +2704,7 @@ class InnerTubeClient {
     if (runs is! List) return null;
     for (final run in runs) {
       if (run is! Map) continue;
-      final text = (run['text'] as String?)?.trim() ?? '';
+      final text = stripEmojis((run['text'] as String?) ?? '');
       final browseId =
           _ptr(run, ['navigationEndpoint', 'browseEndpoint', 'browseId'])
               as String?;
