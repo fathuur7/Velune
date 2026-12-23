@@ -1,5 +1,5 @@
-/// Utilities for upgrading YouTube Music and Google CDN artwork URLs to crisp
-/// high-resolution variants with safe automatic fallback chains.
+// Utilities for upgrading YouTube Music and Google CDN artwork URLs to crisp
+// high-resolution variants with safe automatic fallback chains.
 
 final RegExp _ytThumbVideoIdRe =
     RegExp(r'/(?:vi|vi_webp)/([A-Za-z0-9_-]{11})/');
