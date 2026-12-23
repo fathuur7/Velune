@@ -92,25 +92,17 @@ jobs:
           path: dist-ios/*
           retention-days: 30
 
-  publish-mobile-release:
-    needs: [build-android, build-ios-unsigned]
-    if: always() && (needs.build-android.result == 'success' || needs.build-ios-unsigned.result == 'success')
+  publish-android-release:
+    needs: [build-android]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - name: Download Android APKs artifact
-        if: needs.build-android.result == 'success'
         uses: actions/download-artifact@v4
         with:
           name: Onda-Android-APKs
           path: release-assets
-      - name: Download iOS IPA artifact
-        if: needs.build-ios-unsigned.result == 'success'
-        uses: actions/download-artifact@v4
-        with:
-          name: Onda-iOS-Unsigned-IPA
-          path: release-assets
-      - name: Publish rolling mobile-latest GitHub Release (keep desktop latest intact)
+      - name: Publish Android APKs to rolling mobile-latest release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -126,23 +118,14 @@ jobs:
             echo "Built automatically from branch \`mobile\` at commit \`${SHORT_SHA}\`."
             echo ""
             echo "### Direct Downloads"
-            if [ -f release-assets/Onda-Android-arm64-v8a.apk ]; then
-              echo "- **Android (arm64-v8a, recommended for modern phones):** \`Onda-Android-arm64-v8a.apk\`"
-              echo "- **Android (armeabi-v7a, 32-bit):** \`Onda-Android-armeabi-v7a.apk\`"
-              echo "- **Android (x86_64):** \`Onda-Android-x86_64.apk\`"
-            fi
-            if [ -f release-assets/Onda-iOS-unsigned.ipa ]; then
-              echo "- **iOS (Unsigned IPA for AltStore / SideStore / Sideloadly):** \`Onda-iOS-unsigned.ipa\`"
-            fi
+            echo "- **Android (arm64-v8a, recommended for modern phones):** \`Onda-Android-arm64-v8a.apk\`"
+            echo "- **Android (armeabi-v7a, 32-bit):** \`Onda-Android-armeabi-v7a.apk\`"
+            echo "- **Android (x86_64):** \`Onda-Android-x86_64.apk\`"
+            echo "- **iOS (Unsigned IPA for AltStore / SideStore / Sideloadly):** \`Onda-iOS-unsigned.ipa\`"
             echo ""
-            echo "### SHA-256 Checksums"
+            echo "### Android SHA-256 Checksums"
             echo '```text'
-            if [ -f release-assets/Onda-Android-APKs.sha256.txt ]; then
-              cat release-assets/Onda-Android-APKs.sha256.txt
-            fi
-            if [ -f release-assets/Onda-iOS-unsigned.ipa.sha256.txt ]; then
-              cat release-assets/Onda-iOS-unsigned.ipa.sha256.txt
-            fi
+            cat release-assets/Onda-Android-APKs.sha256.txt
             echo '```'
           } > release-notes.md
 
@@ -162,5 +145,50 @@ jobs:
               --target "$GITHUB_SHA" \
               --title "Onda Mobile (Android & iOS)" \
               --notes-file release-notes.md \
-              --latest=false
+              --latest=false || gh release upload "$TAG" release-assets/* --clobber
+          fi
+
+  publish-ios-release:
+    needs: [build-ios-unsigned]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download iOS IPA artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: Onda-iOS-Unsigned-IPA
+          path: release-assets
+      - name: Upload unsigned iOS IPA to rolling mobile-latest release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          ls -lh release-assets
+
+          TAG="mobile-latest"
+          SHORT_SHA="${GITHUB_SHA::7}"
+
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git tag -f "$TAG" "$GITHUB_SHA"
+          git push origin "refs/tags/${TAG}" --force
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-assets/* --clobber
+          else
+            {
+              echo "## Onda Mobile (Android APK & Unsigned iOS IPA)"
+              echo ""
+              echo "Built automatically from branch \`mobile\` at commit \`${SHORT_SHA}\`."
+              echo ""
+              echo "### iOS SHA-256 Checksum"
+              echo '```text'
+              cat release-assets/Onda-iOS-unsigned.ipa.sha256.txt
+              echo '```'
+            } > release-notes.md
+            gh release create "$TAG" release-assets/* \
+              --target "$GITHUB_SHA" \
+              --title "Onda Mobile (Android & iOS)" \
+              --notes-file release-notes.md \
+              --latest=false || gh release upload "$TAG" release-assets/* --clobber
           fi
