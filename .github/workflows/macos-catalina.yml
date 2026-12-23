@@ -2,13 +2,24 @@ name: Experimental macOS Catalina (10.15) Build
 
 on:
   workflow_dispatch:
+    inputs:
+      runner:
+        description: 'GitHub macOS runner label'
+        required: false
+        default: 'macos-15'
+        type: choice
+        options:
+          - macos-15
+          - macos-15-intel
+          - macos-26-intel
+          - macos-latest
   push:
     branches:
       - 'exp/macos-catalina'
 
 jobs:
   build-catalina-x64:
-    runs-on: macos-15-intel
+    runs-on: ${{ inputs.runner || 'macos-15' }}
     env:
       MACOSX_DEPLOYMENT_TARGET: '10.15'
       VELUNE_CATALINA: '1'
@@ -32,7 +43,7 @@ jobs:
         uses: swatinem/rust-cache@v2
         with:
           workspaces: src-tauri -> target
-          key: catalina-10-15-intel
+          key: catalina-10-15-${{ runner.arch }}
 
       - name: Install frontend dependencies
         run: npm ci
